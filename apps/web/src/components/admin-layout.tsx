@@ -28,6 +28,7 @@ import {
 	LayoutDashboardIcon,
 	type LucideIcon,
 	MenuIcon,
+	MonitorIcon,
 	MoonIcon,
 	PackageIcon,
 	PaletteIcon,
@@ -71,6 +72,7 @@ interface NavItem {
 		| "settings"
 		| "disassembly"
 		| "weighingStation"
+		| "weighingStationV2"
 		| "yield"
 		| "prices"
 		| "coldInventory"
@@ -93,6 +95,11 @@ const opNav: NavItem[] = [
 		href: "/admin/weighing-station",
 		labelKey: "weighingStation",
 		icon: ScaleIcon,
+	},
+	{
+		href: "/admin/weighing-station/v2",
+		labelKey: "weighingStationV2",
+		icon: MonitorIcon,
 	},
 	{ href: "/admin/checkout", labelKey: "checkout", icon: BanknoteIcon },
 	{ href: "/admin/yield", labelKey: "yield", icon: ClipboardListIcon },
@@ -428,7 +435,8 @@ export function AdminLayout({
 							const on =
 								pathname === href ||
 								(href === "/admin/weighing-station" &&
-									pathname.startsWith("/admin/weighing-station/"));
+									pathname.startsWith("/admin/weighing-station/") &&
+									!pathname.startsWith("/admin/weighing-station/v2"));
 							return (
 								<Tooltip key={href}>
 									<TooltipTrigger asChild>
