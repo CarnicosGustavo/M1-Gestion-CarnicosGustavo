@@ -53,6 +53,7 @@ const messages = {
 		invoices: "Facturas",
 		disassembly: "Despiece",
 		weighingStation: "Báscula",
+		weighingStationV2: "Báscula (una pantalla)",
 		yield: "Rendimiento",
 		checkout: "Cobro",
 		prices: "Precios",
