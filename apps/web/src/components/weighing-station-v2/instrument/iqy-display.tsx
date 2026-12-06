@@ -13,6 +13,22 @@ export interface IqyItem {
 	position: string;
 }
 
+/** Resumen del pedido seleccionado (antes cuadro 2), en la franja superior del LCD. */
+export interface IqyOrder {
+	code: string;
+	customer: string;
+	stats: string;
+	accumulated: string;
+	total: string;
+}
+
+/** Renglón pendiente de pesar (antes cuadro 3), en «Siguientes». */
+export interface IqyQueueItem {
+	id: number;
+	label: string;
+	detail: string;
+}
+
 export type IqyIndicator =
 	| "cero"
 	| "tara"
@@ -119,6 +135,11 @@ export function IqyDisplay({
 	subline,
 	buttons,
 	item = null,
+	order,
+	queue = [],
+	queueFocused = false,
+	onSelectQueueItem,
+	emptyHint = "Elige un pedido en 1 (Súper+1, J/K y Enter).",
 	undo,
 	focused = false,
 	className,
@@ -133,6 +154,13 @@ export function IqyDisplay({
 	subline?: { gross: string; tare: string; net: string };
 	buttons: IqyButton[];
 	item?: IqyItem | null;
+	/** undefined = no se muestra la franja; null = sin pedido seleccionado. */
+	order?: IqyOrder | null;
+	queue?: IqyQueueItem[];
+	/** Modo renglones (Súper+2/3): J/K mueve el producto en báscula. */
+	queueFocused?: boolean;
+	onSelectQueueItem?: (id: number) => void;
+	emptyHint?: string;
 	undo?: {
 		label: string;
 		shortcut: string;
@@ -146,6 +174,7 @@ export function IqyDisplay({
 	const displayText = overload ? "-OL-" : valueText;
 	const batteryOn = active.includes("bateria");
 	const shownItems = usePresence(item ? [item] : [], (entry) => entry.id);
+	const upcoming = queue.filter((entry) => entry.id !== item?.id);
 
 	return (
 		<section
@@ -184,35 +213,99 @@ export function IqyDisplay({
 						className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgba(255,255,255,0.28)_0%,rgba(255,255,255,0)_42%)]"
 					/>
 
+					{order !== undefined ? (
+						<div className="relative mb-[clamp(0.2rem,0.8cqw,0.45rem)] flex shrink-0 flex-wrap items-baseline gap-x-[clamp(0.5rem,1.8cqw,1.2rem)] gap-y-0.5 border-[#2b2e28]/20 border-b pb-[clamp(0.2rem,0.8cqw,0.45rem)] font-mono text-[#141612] leading-tight">
+							{order ? (
+								<>
+									<span className="font-black text-[clamp(0.7rem,2.1cqw,1.2rem)] uppercase">
+										{order.code}
+									</span>
+									<span className="min-w-0 max-w-full flex-1 truncate font-black text-[clamp(0.7rem,2.1cqw,1.2rem)] uppercase">
+										{order.customer}
+									</span>
+									<span className="font-bold text-[#2b2e28] text-[clamp(0.55rem,1.45cqw,0.85rem)]">
+										{order.stats}
+									</span>
+									<span className="font-black text-[clamp(0.55rem,1.45cqw,0.85rem)]">
+										Acum {order.accumulated}
+									</span>
+									<span className="font-bold text-[#2b2e28] text-[clamp(0.55rem,1.45cqw,0.85rem)]">
+										Total {order.total}
+									</span>
+								</>
+							) : (
+								<span className="font-bold text-[#2b2e28]/60 text-[clamp(0.55rem,1.45cqw,0.85rem)] uppercase tracking-widest">
+									{emptyHint}
+								</span>
+							)}
+						</div>
+					) : null}
+
 					<div className="relative flex min-h-0 flex-1 items-stretch gap-[clamp(0.25rem,1cqw,0.6rem)]">
 						{/* Producto en báscula: entra desde arriba (Pendientes) y sale
 						    hacia la derecha (Venta) al aceptar el peso. */}
-						<div className="relative w-[32%] shrink-0 overflow-hidden border-[#2b2e28]/20 border-r pr-[clamp(0.3rem,1cqw,0.7rem)]">
-							{shownItems.length === 0 ? (
-								<div className="flex h-full items-center font-bold font-mono text-[#2b2e28]/35 text-[clamp(0.55rem,1.6cqw,0.85rem)] uppercase tracking-widest">
-									Sin producto
-								</div>
-							) : (
-								shownItems.map(({ key, item: entry, state }) => (
-									<div
-										key={key}
-										className={cn(
-											"absolute inset-0 flex flex-col justify-center pr-[clamp(0.3rem,1cqw,0.7rem)]",
-											presenceClass(state, "top", "right"),
-										)}
-									>
-										<span className="font-bold font-mono text-[#2b2e28]/60 text-[clamp(0.45rem,1.2cqw,0.7rem)] uppercase tracking-[0.18em]">
-											{entry.position}
-										</span>
-										<span className="line-clamp-2 break-words font-black text-[#141612] text-[clamp(0.85rem,3.1cqw,1.9rem)] uppercase leading-[1.02]">
-											{entry.name}
-										</span>
-										<span className="mt-1 font-bold font-mono text-[#2b2e28] text-[clamp(0.5rem,1.45cqw,0.85rem)] leading-tight">
-											{entry.detail}
-										</span>
+						<div className="flex w-[34%] shrink-0 flex-col overflow-hidden border-[#2b2e28]/20 border-r pr-[clamp(0.3rem,1cqw,0.7rem)]">
+							<div
+								className={cn(
+									"relative min-h-[5.5rem] flex-1 overflow-hidden rounded-sm",
+									queueFocused &&
+										"outline outline-2 outline-[#f39a1e] outline-offset-1",
+								)}
+							>
+								{shownItems.length === 0 ? (
+									<div className="flex h-full items-center font-bold font-mono text-[#2b2e28]/35 text-[clamp(0.55rem,1.6cqw,0.85rem)] uppercase tracking-widest">
+										Sin producto
 									</div>
-								))
-							)}
+								) : (
+									shownItems.map(({ key, item: entry, state }) => (
+										<div
+											key={key}
+											className={cn(
+												"absolute inset-0 flex flex-col justify-center pr-[clamp(0.3rem,1cqw,0.7rem)]",
+												presenceClass(state, "top", "right"),
+											)}
+										>
+											<span className="font-bold font-mono text-[#2b2e28]/60 text-[clamp(0.5rem,1.35cqw,0.8rem)] uppercase tracking-[0.18em]">
+												{entry.position}
+											</span>
+											<span className="line-clamp-2 break-words font-black text-[#141612] text-[clamp(0.95rem,3.6cqw,2.6rem)] uppercase leading-[1.02]">
+												{entry.name}
+											</span>
+											<span className="mt-1 font-bold font-mono text-[#2b2e28] text-[clamp(0.55rem,1.7cqw,1.05rem)] leading-tight">
+												{entry.detail}
+											</span>
+										</div>
+									))
+								)}
+							</div>
+							{upcoming.length > 0 ? (
+								<div className="mt-[clamp(0.2rem,0.8cqw,0.45rem)] flex max-h-[45%] min-h-0 shrink flex-col border-[#2b2e28]/20 border-t pt-[clamp(0.15rem,0.6cqw,0.35rem)]">
+									<span className="shrink-0 font-bold font-mono text-[#2b2e28]/60 text-[clamp(0.42rem,1.1cqw,0.65rem)] uppercase tracking-[0.18em]">
+										Siguientes · {upcoming.length}
+									</span>
+									<ul
+										aria-label="Productos pendientes de pesar"
+										className="min-h-0 overflow-y-auto overflow-x-hidden"
+									>
+										{upcoming.map((entry) => (
+											<li key={entry.id}>
+												<button
+													type="button"
+													onClick={() => onSelectQueueItem?.(entry.id)}
+													className="flex w-full items-baseline gap-1.5 rounded-sm px-0.5 py-px text-left font-mono text-[#141612] leading-tight hover:bg-[#141612]/10"
+												>
+													<span className="min-w-0 flex-1 truncate font-black text-[clamp(0.6rem,1.75cqw,1.05rem)] uppercase">
+														{entry.label}
+													</span>
+													<span className="shrink-0 font-bold text-[#2b2e28] text-[clamp(0.5rem,1.4cqw,0.85rem)]">
+														{entry.detail}
+													</span>
+												</button>
+											</li>
+										))}
+									</ul>
+								</div>
+							) : null}
 						</div>
 						<output
 							aria-label={

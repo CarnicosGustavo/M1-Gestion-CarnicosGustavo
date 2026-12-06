@@ -64,7 +64,12 @@ import {
 	type FnKeyGroup,
 	FunctionScreen,
 } from "./instrument/function-screen";
-import { IqyDisplay, type IqyIndicator } from "./instrument/iqy-display";
+import {
+	IqyDisplay,
+	type IqyIndicator,
+	type IqyOrder,
+	type IqyQueueItem,
+} from "./instrument/iqy-display";
 import { ModuleOverlay } from "./overlays/module-overlay";
 import {
 	type CatalogProduct,
@@ -106,7 +111,7 @@ import {
 	VozPage,
 } from "./tiles/fn-pages";
 import { type SaleLine, SalePanel } from "./tiles/sale-panel";
-import { OrderPanel, OrdersPanel, PendingPanel } from "./tiles/top-panels";
+import { OrdersPanel } from "./tiles/top-panels";
 import {
 	CONTAINERS,
 	type ContainerId,
@@ -1712,6 +1717,32 @@ export function PesajeStation({
 	const liveNetKg = Math.max(0, liveGrossKg - liveTareKg);
 	const accumulatedNetKg = usingSerialNet ? netKg : 0;
 	const captureCount = serialTotals?.count ?? captures.length;
+
+	// Antes cuadros 2 (Pedido) y 3 (Pendientes): ahora viven dentro de la I-QY.
+	const orderSummary: IqyOrder | null = selectedOrder
+		? {
+				code: `PED-${selectedOrder.id}`,
+				customer: orderTitle(selectedOrder),
+				stats: `${pendingItems.length} por pesar · ${saleLines.length} pesados`,
+				accumulated: `${accumulatedNetKg.toFixed(3)} kg · ${captureCount} cap.`,
+				total: formatCurrency(Number(selectedOrder.total_amount ?? 0), locale),
+			}
+		: null;
+	const queueItems: IqyQueueItem[] = pendingItems
+		.map((entry, index) => ({ entry, index }))
+		.filter(({ entry }) => entry.status === "PENDIENTE_PESAJE")
+		.map(({ entry, index }) => ({
+			id: entry.id,
+			label: `L${index + 1} ${itemName(entry)}`,
+			detail: [
+				entry.quantity_pieces ? `${entry.quantity_pieces} pza` : null,
+				Number(entry.quantity_kg) > 0
+					? `${Number(entry.quantity_kg).toFixed(3)} kg`
+					: null,
+			]
+				.filter(Boolean)
+				.join(" · "),
+		}));
 	const connected = scaleStatus.connected || demo;
 	const scaleLabel = demo
 		? "Demostración"
@@ -2177,33 +2208,6 @@ export function PesajeStation({
 						onFocusPanel={() => setFocusedTile(1)}
 					/>
 					<div className="flex min-h-0 min-w-0 flex-col gap-2">
-						<div className="grid h-[40%] min-h-[10rem] shrink-0 grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] gap-2 [@media(max-height:860px)]:h-[38%]">
-							<OrderPanel
-								order={selectedOrder}
-								pendingCount={pendingItems.length}
-								weighedCount={saleLines.length}
-								accumulatedNetKg={accumulatedNetKg}
-								captureCount={captureCount}
-								locale={locale}
-								focused={focusedTile === 2}
-								onFocusPanel={() => setFocusedTile(2)}
-							/>
-							<PendingPanel
-								items={pendingItems.filter(
-									(item) => item.status === "PENDIENTE_PESAJE",
-								)}
-								activeItemId={currentItem?.id ?? null}
-								focused={focusedTile === 3}
-								onSelect={(id) => {
-									const index = pendingItems.findIndex(
-										(item) => item.id === id,
-									);
-									if (index >= 0) setCurrentItemIndex(index);
-									setFocusedTile(3);
-								}}
-								onFocusPanel={() => setFocusedTile(3)}
-							/>
-						</div>
 						<div className="min-h-0 flex-1">
 							<IqyDisplay
 								valueText={
@@ -2213,8 +2217,20 @@ export function PesajeStation({
 								digits={6}
 								unit="kg"
 								active={indicators}
-								focused={focusedTile === 4}
+								focused={
+									focusedTile === 2 || focusedTile === 3 || focusedTile === 4
+								}
 								onFocusPanel={() => setFocusedTile(4)}
+								order={orderSummary}
+								queue={queueItems}
+								queueFocused={focusedTile === 2 || focusedTile === 3}
+								onSelectQueueItem={(id) => {
+									const index = pendingItems.findIndex(
+										(entry) => entry.id === id,
+									);
+									if (index >= 0) setCurrentItemIndex(index);
+									setFocusedTile(3);
+								}}
 								subline={{
 									gross: `${liveGrossKg.toFixed(3)} kg`,
 									tare: `${liveTareKg.toFixed(3)} kg ${liveIsNet ? "(neto de báscula)" : containerDef.label}`,
