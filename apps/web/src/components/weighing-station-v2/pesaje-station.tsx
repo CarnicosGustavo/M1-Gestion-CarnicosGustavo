@@ -2194,7 +2194,7 @@ export function PesajeStation({
 				</div>
 
 				{/* Fila superior: 1 | (2 · 3 / 4) | 5 */}
-				<div className="grid min-h-0 flex-[2.3] grid-cols-[minmax(13rem,17fr)_minmax(0,63fr)_minmax(15rem,20fr)] gap-2">
+				<div className="grid min-h-0 flex-[1.85] grid-cols-[minmax(13rem,17fr)_minmax(0,63fr)_minmax(15rem,20fr)] gap-2">
 					<OrdersPanel
 						orders={orders}
 						selectedOrderId={selectedOrderId}
