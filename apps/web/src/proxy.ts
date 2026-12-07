@@ -1,5 +1,11 @@
 import { getSessionCookie } from "better-auth/cookies";
 import { type NextRequest, NextResponse } from "next/server";
+import {
+	isKioskHost,
+	isKioskPathAllowed,
+	PESAJE_V2,
+	requestHost,
+} from "@/lib/kiosk";
 
 export async function proxy(request: NextRequest) {
 	const sessionCookie = getSessionCookie(request);
@@ -25,6 +31,17 @@ export async function proxy(request: NextRequest) {
 	if (pathname.startsWith("/en/")) {
 		const url = request.nextUrl.clone();
 		url.pathname = pathname.replace("/en", "");
+		return applyNoStore(NextResponse.redirect(url));
+	}
+
+	// Dominio de la báscula: todo lo que no sea la v2 (o login/API) va a la v2.
+	if (
+		isKioskHost(requestHost(request.headers, request.nextUrl.host)) &&
+		!isKioskPathAllowed(pathname)
+	) {
+		const url = request.nextUrl.clone();
+		url.pathname = PESAJE_V2;
+		url.search = "";
 		return applyNoStore(NextResponse.redirect(url));
 	}
 
