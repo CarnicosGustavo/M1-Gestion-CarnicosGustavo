@@ -8,19 +8,20 @@ const src = (rel: string) =>
 
 describe("puede(): la regla que usa la UI", () => {
 	const casos: [string | null | undefined, boolean[]][] = [
-		// guardarCompras, cedis, compraProveedor, calibrarRendimiento, hojasDespiece
-		["admin", [true, true, true, true, true]],
-		["almacen", [true, true, true, false, false]],
-		["cajero", [true, true, true, false, false]],
-		["user", [false, false, false, false, false]],
-		["", [true, true, true, false, false]],
-		[null, [true, true, true, false, false]],
-		[undefined, [true, true, true, false, false]],
+		// guardarCompras, cedis, compraProveedor, registrarCanal, calibrarRendimiento, hojasDespiece
+		["admin", [true, true, true, true, true, true]],
+		["almacen", [true, true, true, true, false, false]],
+		["cajero", [true, true, true, true, false, false]],
+		["user", [false, false, false, false, false, false]],
+		["", [true, true, true, true, false, false]],
+		[null, [true, true, true, true, false, false]],
+		[undefined, [true, true, true, true, false, false]],
 	];
 	const orden = [
 		"guardarCompras",
 		"cedis",
 		"compraProveedor",
+		"registrarCanal",
 		"calibrarRendimiento",
 		"hojasDespiece",
 	] as const;
@@ -64,6 +65,22 @@ describe("UI: lo que el rol no puede usar no se ofrece (sin FORBIDDEN)", () => {
 		]) {
 			expect(yields).toContain(`${proc}: ${nombre}`);
 		}
+	});
+
+	test("products.registerChannelPurchase usa la fuente única y /admin/disassembly deshabilita el botón", () => {
+		const products = src("lib/trpc/routers/products.ts");
+		expect(products).toContain(
+			"registerChannelPurchase: registrarCanalProcedure",
+		);
+		const init = src("lib/trpc/init.ts");
+		expect(init).toContain('rolesCon("registrarCanal")');
+		const page = src("app/admin/disassembly/page.tsx");
+		expect(page).toContain('usePuede("registrarCanal")');
+		expect(page).toContain("if (!puedeRegistrarCanal) return;");
+		expect(page).toContain(
+			"purchaseMutation.isPending ||\n\t\t\t\t\t\t\t\t\t\t!puedeRegistrarCanal",
+		);
+		expect(page).toContain("{!puedeRegistrarCanal && (");
 	});
 
 	test("/admin/purchase deshabilita Guardar sin permiso", () => {

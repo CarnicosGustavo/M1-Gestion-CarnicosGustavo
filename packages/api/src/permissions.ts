@@ -23,6 +23,12 @@ export const PERMISOS = {
 	cedis: ["admin", "almacen", "cajero"],
 	/** yields.recordSupplierPurchase — compra a proveedor (suma inventario). */
 	compraProveedor: ["admin", "almacen", "cajero"],
+	/**
+	 * products.registerChannelPurchase — ingreso de compra de canales
+	 * (/admin/disassembly). Escribe en channel_purchases igual que
+	 * savePurchases, por eso comparte su lista de roles.
+	 */
+	registrarCanal: ["admin", "almacen", "cajero"],
 	/** yields.calibrateFromDay — recalibra recetas con el día (/admin/yield). */
 	calibrarRendimiento: ["admin"],
 	/** yields.create / update / delete — hojas de despiece (/admin/yield). */

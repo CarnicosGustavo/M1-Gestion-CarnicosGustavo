@@ -32,6 +32,7 @@ export const cedisProcedure = withRole(...rolesCon("cedis"));
 export const compraProveedorProcedure = withRole(
 	...rolesCon("compraProveedor"),
 );
+export const registrarCanalProcedure = withRole(...rolesCon("registrarCanal"));
 export const calibrarProcedure = withRole(...rolesCon("calibrarRendimiento"));
 export const hojasProcedure = withRole(...rolesCon("hojasDespiece"));
 

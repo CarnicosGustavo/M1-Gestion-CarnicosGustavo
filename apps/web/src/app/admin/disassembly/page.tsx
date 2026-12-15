@@ -37,6 +37,7 @@ import {
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { AvisoSinPermiso, usePuede } from "@/components/rol-provider";
 import { useTRPC } from "@/lib/trpc/client";
 import type { RouterOutputs } from "@/lib/trpc/router";
 
@@ -46,6 +47,7 @@ type DashboardRecipeGroup =
 
 export default function DisassemblyPage() {
 	const trpc = useTRPC();
+	const puedeRegistrarCanal = usePuede("registrarCanal");
 	const queryClient = useQueryClient();
 	const t = useTranslations("pos");
 	const tc = useTranslations("common");
@@ -1415,6 +1417,10 @@ export default function DisassemblyPage() {
 							Espilomo
 						</p>
 
+						{!puedeRegistrarCanal && (
+							<AvisoSinPermiso texto="Tu rol no puede registrar compras de canales. Puedes consultar el despiece." />
+						)}
+
 						<div className="grid grid-cols-1 gap-4 md:grid-cols-4">
 							<div className="space-y-1">
 								<Label className="text-blue-900 text-sm">
@@ -1525,6 +1531,7 @@ export default function DisassemblyPage() {
 								<Button
 									size="sm"
 									onClick={() => {
+										if (!puedeRegistrarCanal) return;
 										if (
 											(purchaseWholePigsAmericano <= 0 &&
 												purchaseWholePigsNacional <= 0) ||
@@ -1548,7 +1555,8 @@ export default function DisassemblyPage() {
 										(purchaseWholePigsAmericano <= 0 &&
 											purchaseWholePigsNacional <= 0) ||
 										purchaseTotalWeightKg <= 0 ||
-										purchaseMutation.isPending
+										purchaseMutation.isPending ||
+										!puedeRegistrarCanal
 									}
 									className="bg-blue-600 hover:bg-blue-700"
 								>

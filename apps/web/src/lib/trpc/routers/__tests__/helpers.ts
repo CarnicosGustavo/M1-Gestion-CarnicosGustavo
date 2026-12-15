@@ -25,13 +25,15 @@ export function createTestDb() {
 }
 
 /**
- * Usuario de prueba. Por defecto `admin` para poder ejercitar procedimientos
- * protegidos por rol (adminProcedure/almacenProcedure/cajeroProcedure).
+ * Usuario de prueba. Si NO se pasa el segundo argumento, el rol es `admin`
+ * para poder ejercitar procedimientos protegidos por rol. Si se pasa `undefined`
+ * de forma explícita, el usuario queda SIN rol (no se convierte en admin).
  */
 export function makeUser(
 	id: string,
-	role: "admin" | "almacen" | "cajero" = "admin",
+	...args: [role?: "admin" | "almacen" | "cajero" | (string & {}) | undefined]
 ) {
+	const role = args.length === 0 ? "admin" : args[0];
 	return {
 		id,
 		role,

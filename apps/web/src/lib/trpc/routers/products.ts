@@ -19,6 +19,7 @@ import {
 	adminProcedure,
 	almacenProcedure,
 	protectedProcedure,
+	registrarCanalProcedure,
 	router,
 } from "../init";
 
@@ -1327,7 +1328,7 @@ export const productsRouter = router({
 			return buildEffectiveRecipes(rows, selectedType);
 		}),
 
-	registerChannelPurchase: almacenProcedure
+	registerChannelPurchase: registrarCanalProcedure
 		.input(
 			z.object({
 				purchaseMode: z
