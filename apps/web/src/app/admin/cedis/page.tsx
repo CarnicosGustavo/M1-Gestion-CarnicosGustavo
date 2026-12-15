@@ -24,6 +24,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { AntonellaSlot } from "@/components/antonella-slot";
+import { AvisoSinPermiso, usePuede } from "@/components/rol-provider";
 import { useTRPC } from "@/lib/trpc/client";
 
 type Mode = "canal" | "total";
@@ -59,6 +60,7 @@ function supCount(s: SupState) {
 
 export default function CedisPage() {
 	const trpc = useTRPC();
+	const puedeCedis = usePuede("cedis");
 	const queryClient = useQueryClient();
 	const [date, setDate] = useState(todayISO());
 
@@ -111,7 +113,7 @@ export default function CedisPage() {
 	);
 	const addSupplier = () => {
 		const name = newSupplier.trim();
-		if (!name) return;
+		if (!name || !puedeCedis) return;
 		addSupplierMut.mutate({ date, supplier: name });
 	};
 
@@ -137,6 +139,7 @@ export default function CedisPage() {
 	}, [sups]);
 
 	const save = () =>
+		puedeCedis &&
 		saveMut.mutate({
 			rows: sups.map((s) => ({
 				id: s.id,
@@ -178,12 +181,19 @@ export default function CedisPage() {
 							className="mt-1 h-9"
 						/>
 					</label>
-					<Button onClick={save} disabled={saveMut.isPending || !sups.length}>
+					<Button
+						onClick={save}
+						disabled={saveMut.isPending || !sups.length || !puedeCedis}
+					>
 						<SaveIcon className="mr-1.5 h-4 w-4" />
 						{saveMut.isPending ? "Guardando…" : "Guardar"}
 					</Button>
 				</div>
 			</div>
+
+			{!puedeCedis && (
+				<AvisoSinPermiso texto="Tu rol no puede guardar la verificación CEDIS ni agregar proveedores. Puedes consultar el día." />
+			)}
 
 			<AntonellaSlot
 				data={{
@@ -254,7 +264,9 @@ export default function CedisPage() {
 					variant="outline"
 					size="sm"
 					onClick={addSupplier}
-					disabled={!newSupplier.trim() || addSupplierMut.isPending}
+					disabled={
+						!newSupplier.trim() || addSupplierMut.isPending || !puedeCedis
+					}
 				>
 					<PlusIcon className="mr-1.5 h-4 w-4" />
 					Agregar proveedor
