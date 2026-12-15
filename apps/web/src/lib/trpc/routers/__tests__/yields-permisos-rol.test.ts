@@ -20,9 +20,8 @@ const { yieldsRouter } = await import("../yields");
 const { productsRouter } = await import("../products");
 const { createCallerFactory } = await import("../../init");
 const { PERMISOS, puede } = await import("@finopenpos/api/permissions");
-const { channelPurchases, products, yieldSheets } = await import(
-	"@/lib/db/schema"
-);
+const { channelPurchases, productTransformations, products, yieldSheets } =
+	await import("@/lib/db/schema");
 
 type Rol = "admin" | "almacen" | "cajero";
 type Permiso = keyof typeof PERMISOS;
@@ -53,6 +52,9 @@ const DIA_CEDIS = "2026-10-03";
 const compraId: Record<string, number> = {};
 const piezaId: Record<string, number> = {};
 let hojaId = 0;
+let recetaCalId = 0;
+let hojaBorradaId = 0;
+const canalesAntes: Record<string, number> = {};
 
 async function codigo(fn: () => Promise<unknown>): Promise<string | null> {
 	try {
@@ -61,6 +63,19 @@ async function codigo(fn: () => Promise<unknown>): Promise<string | null> {
 	} catch (e) {
 		return (e as any)?.code ?? "ERROR";
 	}
+}
+
+async function contarCompras(uid: string, proveedor: string) {
+	const filas = await db
+		.select({ id: channelPurchases.id })
+		.from(channelPurchases)
+		.where(
+			and(
+				eq(channelPurchases.user_uid, uid),
+				eq(channelPurchases.supplier, proveedor),
+			),
+		);
+	return filas.length;
 }
 
 beforeAll(async () => {
@@ -108,6 +123,37 @@ beforeAll(async () => {
 		} as any)
 		.returning({ id: yieldSheets.id });
 	hojaId = h.id;
+
+	// Para calibrateFromDay: receta CALIB-CANAL → CALIB-LOMO con ratio 0.1 y 20 kg
+	// pesados ese día contra 100 kg de canal (admin, DIA_CAL) → ratio nuevo 0.2.
+	const [canal] = await db
+		.insert(products)
+		.values({ name: "CALIB-CANAL", user_uid: "u-admin" } as any)
+		.returning({ id: products.id });
+	const [lomo] = await db
+		.insert(products)
+		.values({ name: "CALIB-LOMO", user_uid: "u-admin" } as any)
+		.returning({ id: products.id });
+	const [receta] = await db
+		.insert(productTransformations)
+		.values({
+			parent_product_id: canal.id,
+			child_product_id: lomo.id,
+			yield_quantity_pieces: "1",
+			yield_weight_ratio: "0.1000",
+			transformation_type: "BASE",
+			is_variant: false,
+			is_active: true,
+		})
+		.returning({ id: productTransformations.id });
+	recetaCalId = receta.id;
+	await pg.exec(`
+		INSERT INTO customers (id, name, user_uid) VALUES (9101, 'C', 'u-admin');
+		INSERT INTO orders (id, customer_id, user_uid, created_at)
+			VALUES (9101, 9101, 'u-admin', '${DIA_CAL} 12:00:00+00');
+		INSERT INTO order_items (order_id, product_id, quantity_kg, status)
+			VALUES (9101, ${lomo.id}, 20, 'PESADO');
+	`);
 });
 afterAll(async () => {
 	await pg.close();
@@ -232,29 +278,49 @@ const ACCIONES: Accion[] = [
 		ruta: "products",
 		procedimiento: "registerChannelPurchase",
 		permiso: "registrarCanal",
-		llamar: (i) =>
-			productsAs(i).registerChannelPurchase({
+		llamar: async (i) => {
+			canalesAntes[i.etiqueta] = await contarCompras(
+				`u-${i.etiqueta}`,
+				`Canal ${i.etiqueta}`,
+			);
+			return productsAs(i).registerChannelPurchase({
 				purchaseMode: "CANAL_COMPLETO",
 				qtyAmericano: 1,
 				totalWeightKg: 50,
-				supplier: "P",
-			}),
+				supplier: `Canal ${i.etiqueta}`,
+			});
+		},
 		verificar: async (res, i) => {
 			expect(res.success).toBe(true);
 			expect(res.totalPieces).toBe(2);
 			expect(res.allocations.length).toBe(1);
 			expect(res.allocations[0].newStock).toBe(2);
-			const filas = await db
+			// Proveedor único por usuario: exactamente +1 renglón (si faltara el
+			// insert, la cuenta no cambiaría) y con las medias registradas.
+			const uid = `u-${i.etiqueta}`;
+			const proveedor = `Canal ${i.etiqueta}`;
+			expect(await contarCompras(uid, proveedor)).toBe(
+				canalesAntes[i.etiqueta] + 1,
+			);
+			const [fila] = await db
 				.select()
 				.from(channelPurchases)
 				.where(
 					and(
-						eq(channelPurchases.user_uid, `u-${i.etiqueta}`),
-						eq(channelPurchases.supplier, "P"),
-						eq(channelPurchases.num_medias, 2),
+						eq(channelPurchases.user_uid, uid),
+						eq(channelPurchases.supplier, proveedor),
 					),
 				);
-			expect(filas.length).toBeGreaterThanOrEqual(1);
+			expect(fila.num_medias).toBe(2);
+			expect(Number(fila.total_kg)).toBe(50);
+			// y el stock del canal en la BD subió a 2 medias
+			const [canal] = await db
+				.select()
+				.from(products)
+				.where(
+					and(eq(products.user_uid, uid), eq(products.name, "Canal Americano")),
+				);
+			expect(canal.stock_pieces).toBe(2);
 		},
 	},
 	{
@@ -265,7 +331,14 @@ const ACCIONES: Accion[] = [
 		llamar: (i) => yieldsAs(i).calibrateFromDay({ date: DIA_CAL }),
 		verificar: async (res) => {
 			expect(res.totalCanalKg).toBe(100);
-			expect(typeof res.updated).toBe("number");
+			expect(res.updated).toBe(1);
+			expect(res.piezasPesadas).toBe(1);
+			// 20 kg pesados / 100 kg de canal: el % de la receta pasó de 0.1 a 0.2
+			const [r] = await db
+				.select()
+				.from(productTransformations)
+				.where(eq(productTransformations.id, recetaCalId));
+			expect(Number(r.yield_weight_ratio)).toBeCloseTo(0.2, 4);
 		},
 	},
 	{
@@ -312,10 +385,17 @@ const ACCIONES: Accion[] = [
 					user_uid: "u-admin",
 				} as any)
 				.returning({ id: yieldSheets.id });
+			hojaBorradaId = h.id;
 			return yieldsAs(i).delete({ id: h.id });
 		},
 		verificar: async (res) => {
 			expect(res).toEqual({ success: true });
+			// la hoja ya no existe
+			const filas = await db
+				.select()
+				.from(yieldSheets)
+				.where(eq(yieldSheets.id, hojaBorradaId));
+			expect(filas.length).toBe(0);
 		},
 	},
 ];
@@ -326,7 +406,7 @@ const ESPERADO: Record<Permiso, Rol[]> = {
 	guardarCompras: ["admin", "almacen", "cajero"],
 	cedis: ["admin", "almacen", "cajero"],
 	compraProveedor: ["admin", "almacen", "cajero"],
-	registrarCanal: ["admin", "almacen", "cajero"],
+	registrarCanal: ["admin", "almacen"],
 	calibrarRendimiento: ["admin"],
 	hojasDespiece: ["admin"],
 };

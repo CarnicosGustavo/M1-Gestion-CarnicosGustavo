@@ -11,11 +11,11 @@ describe("puede(): la regla que usa la UI", () => {
 		// guardarCompras, cedis, compraProveedor, registrarCanal, calibrarRendimiento, hojasDespiece
 		["admin", [true, true, true, true, true, true]],
 		["almacen", [true, true, true, true, false, false]],
-		["cajero", [true, true, true, true, false, false]],
+		["cajero", [true, true, true, false, false, false]],
 		["user", [false, false, false, false, false, false]],
-		["", [true, true, true, true, false, false]],
-		[null, [true, true, true, true, false, false]],
-		[undefined, [true, true, true, true, false, false]],
+		["", [true, true, true, false, false, false]],
+		[null, [true, true, true, false, false, false]],
+		[undefined, [true, true, true, false, false, false]],
 	];
 	const orden = [
 		"guardarCompras",

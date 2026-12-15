@@ -24,11 +24,12 @@ export const PERMISOS = {
 	/** yields.recordSupplierPurchase — compra a proveedor (suma inventario). */
 	compraProveedor: ["admin", "almacen", "cajero"],
 	/**
-	 * products.registerChannelPurchase — ingreso de compra de canales
-	 * (/admin/disassembly). Escribe en channel_purchases igual que
-	 * savePurchases, por eso comparte su lista de roles.
+	 * products.registerChannelPurchase — ingreso de compra de canales desde
+	 * Despiece (/admin/disassembly). Solo admin y almacén: es una pantalla de
+	 * despiece; el cajero captura la compra del día en /admin/purchase
+	 * (guardarCompras). Revisión CCB I-4 en el PR #40.
 	 */
-	registrarCanal: ["admin", "almacen", "cajero"],
+	registrarCanal: ["admin", "almacen"],
 	/** yields.calibrateFromDay — recalibra recetas con el día (/admin/yield). */
 	calibrarRendimiento: ["admin"],
 	/** yields.create / update / delete — hojas de despiece (/admin/yield). */
