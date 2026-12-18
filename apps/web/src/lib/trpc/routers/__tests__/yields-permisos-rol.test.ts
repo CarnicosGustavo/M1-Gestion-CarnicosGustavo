@@ -55,6 +55,7 @@ let hojaId = 0;
 let recetaCalId = 0;
 let hojaBorradaId = 0;
 const canalesAntes: Record<string, number> = {};
+const stockCanalAntes: Record<string, number> = {};
 
 async function codigo(fn: () => Promise<unknown>): Promise<string | null> {
 	try {
@@ -63,6 +64,14 @@ async function codigo(fn: () => Promise<unknown>): Promise<string | null> {
 	} catch (e) {
 		return (e as any)?.code ?? "ERROR";
 	}
+}
+
+async function stockCanal() {
+	const [c] = await db
+		.select()
+		.from(products)
+		.where(eq(products.name, "Canal Americano"));
+	return c?.stock_pieces ?? 0;
 }
 
 async function contarCompras(uid: string, proveedor: string) {
@@ -83,13 +92,15 @@ beforeAll(async () => {
 	for (const i of IDENTIDADES) {
 		const uid = `u-${i.etiqueta}`;
 		// compras sembradas: una para calibrar (DIA_CAL) y otra para CEDIS (DIA_CEDIS)
-		await db.insert(channelPurchases).values({
-			supplier: "Prov",
-			num_medias: 2,
-			total_kg: "100.000",
-			purchase_date: DIA_CAL,
-			user_uid: uid,
-		});
+		if (i.etiqueta === "admin") {
+			await db.insert(channelPurchases).values({
+				supplier: "Prov",
+				num_medias: 2,
+				total_kg: "100.000",
+				purchase_date: DIA_CAL,
+				user_uid: uid,
+			});
+		}
 		const [c] = await db
 			.insert(channelPurchases)
 			.values({
@@ -107,13 +118,14 @@ beforeAll(async () => {
 			.values({ name: `PIEZA ${i.etiqueta}`, user_uid: uid } as any)
 			.returning({ id: products.id });
 		piezaId[i.etiqueta] = p.id;
-		// canal padre para registerChannelPurchase
-		await db.insert(products).values({
-			name: "Canal Americano",
-			is_parent_product: true,
-			user_uid: uid,
-		} as any);
 	}
+	// Un solo canal padre en el catálogo compartido (antes había uno por
+	// usuario, porque cada cuenta veía solo sus productos).
+	await db.insert(products).values({
+		name: "Canal Americano",
+		is_parent_product: true,
+		user_uid: "u-admin",
+	} as any);
 	const [h] = await db
 		.insert(yieldSheets)
 		.values({
@@ -181,17 +193,33 @@ interface Accion {
 
 const ACCIONES: Accion[] = [
 	{
+		// PR #42 (CCB I-3): lecturas compartidas solo para roles operativos.
+		// La matriz completa de las 10 lecturas está en yields-multicuenta.test.ts.
+		nombre: "purchasesByDate (lectura)",
+		ruta: "yields",
+		procedimiento: "purchasesByDate",
+		permiso: "leerOperativo",
+		llamar: (i) => yieldsAs(i).purchasesByDate({ date: DIA }),
+		verificar: async (res) => {
+			expect(Array.isArray(res)).toBe(true);
+		},
+	},
+	{
 		nombre: "savePurchases",
 		ruta: "yields",
 		procedimiento: "savePurchases",
 		permiso: "guardarCompras",
-		llamar: (i) =>
+		llamar: async (i) =>
 			yieldsAs(i).savePurchases({
+				// Versión actual del día (concurrencia optimista, PR #42 I-1).
+				expectedVersion: (
+					await yieldsAs(IDENTIDADES[0]).purchaseDay({ date: DIA })
+				).version,
 				date: DIA,
 				rows: [{ supplier: "P", canales: 2, kg: 90 } as any],
 			}),
 		verificar: async (res, i) => {
-			expect(res).toEqual({ success: true, count: 1 });
+			expect(res).toMatchObject({ success: true, count: 1 });
 			const filas = await db
 				.select()
 				.from(channelPurchases)
@@ -222,7 +250,7 @@ const ACCIONES: Accion[] = [
 				],
 			}),
 		verificar: async (res, i) => {
-			expect(res).toEqual({ success: true, count: 1 });
+			expect(res).toMatchObject({ success: true, count: 1 });
 			const [f] = await db
 				.select()
 				.from(channelPurchases)
@@ -263,7 +291,7 @@ const ACCIONES: Accion[] = [
 				items: [{ productId: piezaId[i.etiqueta] ?? 0, pieces: 3, kg: 5 }],
 			}),
 		verificar: async (res, i) => {
-			expect(res).toEqual({ success: true, count: 1 });
+			expect(res).toMatchObject({ success: true, count: 1 });
 			// El conteo no basta: el inventario del propio usuario sí subió.
 			const [p] = await db
 				.select()
@@ -279,6 +307,7 @@ const ACCIONES: Accion[] = [
 		procedimiento: "registerChannelPurchase",
 		permiso: "registrarCanal",
 		llamar: async (i) => {
+			stockCanalAntes[i.etiqueta] = await stockCanal();
 			canalesAntes[i.etiqueta] = await contarCompras(
 				`u-${i.etiqueta}`,
 				`Canal ${i.etiqueta}`,
@@ -294,7 +323,8 @@ const ACCIONES: Accion[] = [
 			expect(res.success).toBe(true);
 			expect(res.totalPieces).toBe(2);
 			expect(res.allocations.length).toBe(1);
-			expect(res.allocations[0].newStock).toBe(2);
+			// Stock compartido: cada registro suma 2 medias al mismo canal.
+			expect(res.allocations[0].newStock).toBe(stockCanalAntes[i.etiqueta] + 2);
 			// Proveedor único por usuario: exactamente +1 renglón (si faltara el
 			// insert, la cuenta no cambiaría) y con las medias registradas.
 			const uid = `u-${i.etiqueta}`;
@@ -317,10 +347,8 @@ const ACCIONES: Accion[] = [
 			const [canal] = await db
 				.select()
 				.from(products)
-				.where(
-					and(eq(products.user_uid, uid), eq(products.name, "Canal Americano")),
-				);
-			expect(canal.stock_pieces).toBe(2);
+				.where(eq(products.name, "Canal Americano"));
+			expect(canal.stock_pieces).toBe(stockCanalAntes[i.etiqueta] + 2);
 		},
 	},
 	{
@@ -409,6 +437,7 @@ const ESPERADO: Record<Permiso, Rol[]> = {
 	registrarCanal: ["admin", "almacen"],
 	calibrarRendimiento: ["admin"],
 	hojasDespiece: ["admin"],
+	leerOperativo: ["admin", "almacen", "cajero"],
 };
 
 /** ¿Debe pasar? Roles estrictos (I-1): solo admin, almacen y cajero. Vacío,

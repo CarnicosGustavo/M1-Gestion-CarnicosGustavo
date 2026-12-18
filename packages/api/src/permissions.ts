@@ -51,6 +51,14 @@ export const PERMISOS = {
 	calibrarRendimiento: ["admin"],
 	/** yields.create / update / delete — hojas de despiece (/admin/yield). */
 	hojasDespiece: ["admin"],
+	/**
+	 * Lecturas compartidas de yields.ts (PR #42, revisión CCB I-3): list,
+	 * purchaseDates, purchasesByDate, purchaseDay, cedisDay, supplierProducts,
+	 * supplierPurchaseHistory, latestPurchase, cierre, byProvider y get.
+	 * Desde que los datos son compartidos entre cuentas, una sesión con rol
+	 * "user" u otro rol no operativo ya no debe verlos.
+	 */
+	leerOperativo: ["admin", "almacen", "cajero"],
 } as const satisfies Record<string, readonly UserRole[]>;
 
 export type Permiso = keyof typeof PERMISOS;

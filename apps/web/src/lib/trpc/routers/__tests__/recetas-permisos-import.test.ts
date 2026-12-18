@@ -101,19 +101,22 @@ describe("yields: permisos por rol", () => {
 	// completa por rol está en yields-permisos-rol.test.ts.
 	it("admin puede ejecutar savePurchases", async () => {
 		const res = await yieldsAs("admin").savePurchases({
+			expectedVersion: (
+				await yieldsAs("admin").purchaseDay({ date: "2026-10-01" })
+			).version,
 			date: "2026-10-01",
 			rows: [],
 		});
 		expect(res).toBeDefined();
 	});
 
-	it("get solo devuelve la hoja a su dueño o a un admin", async () => {
+	it("get devuelve la hoja a cualquier cuenta con sesión (datos compartidos)", async () => {
 		const [s] = await db
 			.insert(yieldSheets)
 			.values({ num_canales: 1, kg_comprado: "100.000", user_uid: "otro" })
 			.returning({ id: yieldSheets.id });
-		expect(await yieldsAs("cajero").get({ id: s.id })).toBeNull();
-		expect(await yieldsAs("almacen").get({ id: s.id })).toBeNull();
+		expect(await yieldsAs("cajero").get({ id: s.id })).not.toBeNull();
+		expect(await yieldsAs("almacen").get({ id: s.id })).not.toBeNull();
 		expect(await yieldsAs("cajero", "otro").get({ id: s.id })).not.toBeNull();
 		expect(await yieldsAs("admin").get({ id: s.id })).not.toBeNull();
 	});

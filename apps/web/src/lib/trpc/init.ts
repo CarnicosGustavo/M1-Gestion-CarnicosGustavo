@@ -35,6 +35,8 @@ export const compraProveedorProcedure = withRole(
 export const registrarCanalProcedure = withRole(...rolesCon("registrarCanal"));
 export const calibrarProcedure = withRole(...rolesCon("calibrarRendimiento"));
 export const hojasProcedure = withRole(...rolesCon("hojasDespiece"));
+// Lecturas compartidas de compras/CEDIS/rendimiento (PR #42, CCB I-3).
+export const lecturaOperativaProcedure = withRole(...rolesCon("leerOperativo"));
 
 export const createTRPCContext = async (): Promise<TRPCContext> => {
 	const user = await getAuthUser();
