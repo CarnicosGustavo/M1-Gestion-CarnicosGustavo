@@ -1,3 +1,4 @@
+import { TRPCError } from "@trpc/server";
 import { and, desc, eq, ilike, sql } from "drizzle-orm";
 import { z } from "zod/v4";
 import { db } from "@/lib/db";
@@ -43,6 +44,14 @@ const sheetInput = z.object({
 	items: z.array(itemInput),
 });
 
+// Datos compartidos del negocio (multi-cuenta, hallazgo I-2 del PR #40).
+// Cada cajero y cada persona de almacén entra con su propia cuenta (confirmado
+// por Beto), así que las compras del día, la verificación CEDIS, el inventario
+// de canales y las compras a proveedor NO se aíslan por la cuenta que los
+// capturó. `channel_purchases.user_uid` y `yield_sheets.user_uid` se siguen
+// escribiendo con el id de quien registró o guardó por última vez, solo como
+// dato de auditoría: ninguna lectura ni actualización de negocio filtra por él.
+
 // Mapea cuántos canales de cada tipo deja una compra: 1 cerdo americano = 1
 // CANAL AMERICANO (canal completo); 1 cerdo nacional = 1 lado Lomo + 1 lado
 // Espilomo. Devuelve cuántos "comprados" corresponden al nombre del canal.
@@ -68,11 +77,13 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 // Recalcula el stock de los canales: comprado (todas las fechas) − despiezado.
 // Idempotente: hace SET, no incrementa, así re-guardar una compra no duplica.
-async function syncCanalStock(tx: Tx, uid: string): Promise<void> {
+// Sin filtro por usuario: suma las compras de todas las cuentas y actualiza
+// los canales del catálogo compartido.
+async function syncCanalStock(tx: Tx): Promise<void> {
 	const totRows = (await tx.execute(sql`
 		SELECT COALESCE(SUM(qty_americano),0)::int AS amer,
 		       COALESCE(SUM(qty_nacional),0)::int AS nac
-		FROM channel_purchases WHERE user_uid = ${uid}
+		FROM channel_purchases
 	`)) as unknown as { amer: number; nac: number }[];
 	const amer = Number(totRows?.[0]?.amer ?? 0);
 	const nac = Number(totRows?.[0]?.nac ?? 0);
@@ -85,11 +96,7 @@ async function syncCanalStock(tx: Tx, uid: string): Promise<void> {
 		})
 		.from(products)
 		.where(
-			and(
-				eq(products.user_uid, uid),
-				eq(products.is_parent_product, true),
-				ilike(products.name, "CANAL%"),
-			),
+			and(eq(products.is_parent_product, true), ilike(products.name, "CANAL%")),
 		);
 	if (canalProds.length === 0) return;
 
@@ -117,11 +124,10 @@ async function syncCanalStock(tx: Tx, uid: string): Promise<void> {
 
 export const yieldsRouter = router({
 	// Lista de hojas recientes con totales
-	list: protectedProcedure.input(z.void()).query(async ({ ctx }) => {
+	list: protectedProcedure.input(z.void()).query(async () => {
 		const sheets = await db
 			.select()
 			.from(yieldSheets)
-			.where(eq(yieldSheets.user_uid, ctx.user.id))
 			.orderBy(desc(yieldSheets.id))
 			.limit(50);
 
@@ -151,11 +157,10 @@ export const yieldsRouter = router({
 	}),
 
 	// Fechas con compra registrada (para el selector de día)
-	purchaseDates: protectedProcedure.input(z.void()).query(async ({ ctx }) => {
+	purchaseDates: protectedProcedure.input(z.void()).query(async () => {
 		const rows = await db
 			.selectDistinct({ date: channelPurchases.purchase_date })
 			.from(channelPurchases)
-			.where(eq(channelPurchases.user_uid, ctx.user.id))
 			.orderBy(desc(channelPurchases.purchase_date));
 		return rows.map((r) => r.date).filter(Boolean) as string[];
 	}),
@@ -163,16 +168,11 @@ export const yieldsRouter = router({
 	// Compra en pie de un día (renglones por proveedor)
 	purchasesByDate: protectedProcedure
 		.input(z.object({ date: z.string() }))
-		.query(async ({ ctx, input }) => {
+		.query(async ({ input }) => {
 			const rows = await db
 				.select()
 				.from(channelPurchases)
-				.where(
-					and(
-						eq(channelPurchases.user_uid, ctx.user.id),
-						eq(channelPurchases.purchase_date, input.date),
-					),
-				)
+				.where(eq(channelPurchases.purchase_date, input.date))
 				.orderBy(channelPurchases.id);
 			return rows.map((r) => ({
 				id: r.id,
@@ -195,16 +195,11 @@ export const yieldsRouter = router({
 	// Devuelve también el total pesado del día (para la reconciliación del Lote).
 	cedisDay: protectedProcedure
 		.input(z.object({ date: z.string() }))
-		.query(async ({ ctx, input }) => {
+		.query(async ({ input }) => {
 			const rowsRaw = await db
 				.select()
 				.from(channelPurchases)
-				.where(
-					and(
-						eq(channelPurchases.user_uid, ctx.user.id),
-						eq(channelPurchases.purchase_date, input.date),
-					),
-				)
+				.where(eq(channelPurchases.purchase_date, input.date))
 				.orderBy(channelPurchases.id);
 
 			const rows = rowsRaw
@@ -243,8 +238,7 @@ export const yieldsRouter = router({
 				SELECT COALESCE(SUM(quantity_change_kg),0) AS kg
 				FROM inventory_transactions it
 				JOIN products p ON p.id = it.product_id
-				WHERE p.user_uid = ${ctx.user.id}
-				  AND it.created_at::date = ${input.date}
+				WHERE it.created_at::date = ${input.date}
 				  AND it.transaction_type IN ('PRODUCCION','PESAJE')
 				  AND COALESCE(it.quantity_change_kg,0) > 0
 			`)) as unknown as { kg: string | number }[];
@@ -288,7 +282,7 @@ export const yieldsRouter = router({
 			}),
 		)
 		.output(z.object({ success: z.boolean(), count: z.number() }))
-		.mutation(async ({ ctx, input }) => {
+		.mutation(async ({ input }) => {
 			let count = 0;
 			for (const r of input.rows) {
 				const verifCanales =
@@ -297,7 +291,7 @@ export const yieldsRouter = router({
 					r.mode === "total"
 						? r.totalKg
 						: r.weights.reduce((a, b) => a + (Number(b) || 0), 0);
-				await db
+				const updated = await db
 					.update(channelPurchases)
 					.set({
 						verified_canales: verifCanales > 0 ? verifCanales : null,
@@ -310,13 +304,9 @@ export const yieldsRouter = router({
 							totalCanales: r.totalCanales,
 						},
 					})
-					.where(
-						and(
-							eq(channelPurchases.id, r.id),
-							eq(channelPurchases.user_uid, ctx.user.id),
-						),
-					);
-				count++;
+					.where(eq(channelPurchases.id, r.id))
+					.returning({ id: channelPurchases.id });
+				if (updated.length > 0) count++;
 			}
 			return { success: true, count };
 		}),
@@ -342,14 +332,11 @@ export const yieldsRouter = router({
 		)
 		.mutation(async ({ ctx, input }) => {
 			return db.transaction(async (tx) => {
+				// Reemplaza los renglones del día de todas las cuentas (datos
+				// compartidos). user_uid de los renglones nuevos = quien guarda.
 				await tx
 					.delete(channelPurchases)
-					.where(
-						and(
-							eq(channelPurchases.user_uid, ctx.user.id),
-							eq(channelPurchases.purchase_date, input.date),
-						),
-					);
+					.where(eq(channelPurchases.purchase_date, input.date));
 				const valid = input.rows.filter(
 					(r) => r.supplier.trim() || r.canales > 0 || r.kg > 0,
 				);
@@ -373,7 +360,7 @@ export const yieldsRouter = router({
 				// La compra alimenta el inventario de canales (idempotente):
 				// stock = total comprado − total despiezado. Así el módulo de
 				// Despiece ve "canales disponibles" sin doble conteo al re-guardar.
-				await syncCanalStock(tx, ctx.user.id);
+				await syncCanalStock(tx);
 
 				return { success: true, count: valid.length };
 			});
@@ -395,7 +382,7 @@ export const yieldsRouter = router({
 				}),
 			),
 		)
-		.query(async ({ ctx }) => {
+		.query(async () => {
 			const rows = await db
 				.select({
 					id: products.id,
@@ -406,12 +393,7 @@ export const yieldsRouter = router({
 					byUnit: products.is_sellable_by_unit,
 				})
 				.from(products)
-				.where(
-					and(
-						eq(products.user_uid, ctx.user.id),
-						eq(products.category, "Compra"),
-					),
-				)
+				.where(eq(products.category, "Compra"))
 				.orderBy(products.name);
 			return rows.map((r) => ({
 				id: r.id,
@@ -442,21 +424,43 @@ export const yieldsRouter = router({
 			}),
 		)
 		.output(z.object({ success: z.boolean(), count: z.number() }))
-		.mutation(async ({ ctx, input }) => {
-			const uid = ctx.user.id;
+		.mutation(async ({ input }) => {
 			const valid = input.items.filter((it) => it.pieces > 0 || it.kg > 0);
 			if (valid.length === 0) return { success: true, count: 0 };
 
 			await db.transaction(async (tx) => {
+				// Primero se comprueba que existan TODOS los productos. Si falta
+				// alguno se aborta sin escribir nada (antes se saltaba en silencio
+				// y aun así se respondía éxito).
+				const faltantes: number[] = [];
+				for (const it of valid) {
+					const [prod] = await tx
+						.select({ id: products.id })
+						.from(products)
+						.where(eq(products.id, it.productId))
+						.limit(1);
+					if (!prod) faltantes.push(it.productId);
+				}
+				if (faltantes.length > 0) {
+					throw new TRPCError({
+						code: "NOT_FOUND",
+						message: `No se registró la compra: no existe el producto ${faltantes.join(", ")}. No se modificó el inventario.`,
+					});
+				}
+
 				for (const it of valid) {
 					const [prod] = await tx
 						.select()
 						.from(products)
-						.where(
-							and(eq(products.id, it.productId), eq(products.user_uid, uid)),
-						)
+						.where(eq(products.id, it.productId))
 						.limit(1);
-					if (!prod) continue;
+					if (!prod) {
+						// No debería pasar: se validó arriba dentro de la misma transacción.
+						throw new TRPCError({
+							code: "NOT_FOUND",
+							message: `No se registró la compra: no existe el producto ${it.productId}.`,
+						});
+					}
 
 					await tx
 						.update(products)
@@ -483,7 +487,7 @@ export const yieldsRouter = router({
 	// Historial de compras de proveedor de un día (transacciones COMPRA).
 	supplierPurchaseHistory: protectedProcedure
 		.input(z.object({ date: z.string() }))
-		.query(async ({ ctx, input }) => {
+		.query(async ({ input }) => {
 			const res = executeRows<{
 				id: number;
 				name: string;
@@ -497,8 +501,7 @@ export const yieldsRouter = router({
 				       it.quantity_change_kg AS kg, it.notes, it.created_at
 				FROM inventory_transactions it
 				JOIN products p ON p.id = it.product_id
-				WHERE p.user_uid = ${ctx.user.id}
-				  AND it.transaction_type = 'COMPRA'
+				WHERE it.transaction_type = 'COMPRA'
 				  AND it.reference_id IS NULL
 				  AND it.created_at::date = ${input.date}
 				ORDER BY it.created_at DESC
@@ -515,11 +518,10 @@ export const yieldsRouter = router({
 		}),
 
 	// Última compra de canales registrada (para auto-rellenar la hoja)
-	latestPurchase: protectedProcedure.input(z.void()).query(async ({ ctx }) => {
+	latestPurchase: protectedProcedure.input(z.void()).query(async () => {
 		const [p] = await db
 			.select()
 			.from(channelPurchases)
-			.where(eq(channelPurchases.user_uid, ctx.user.id))
 			.orderBy(desc(channelPurchases.id))
 			.limit(1);
 		if (!p) return null;
@@ -599,7 +601,7 @@ export const yieldsRouter = router({
 				),
 			}),
 		)
-		.query(async ({ ctx, input }) => {
+		.query(async ({ input }) => {
 			const res = executeRows<{
 				pid: number;
 				name: string;
@@ -617,8 +619,7 @@ export const yieldsRouter = router({
 					COALESCE(SUM(CASE WHEN it.transaction_type = 'VENTA' THEN -COALESCE(it.quantity_change_kg,0) ELSE 0 END),0) AS salio_kg
 				FROM inventory_transactions it
 				JOIN products p ON p.id = it.product_id
-				WHERE p.user_uid = ${ctx.user.id}
-				  AND it.created_at::date = ${input.date}
+				WHERE it.created_at::date = ${input.date}
 				GROUP BY p.id, p.name, p.category
 				ORDER BY p.name
 			`),
@@ -648,7 +649,7 @@ export const yieldsRouter = router({
 	//    (solo si el padre también se pesó). Lo no pesado se conserva.
 	calibrateFromDay: calibrarProcedure
 		.input(z.object({ date: z.string() }))
-		.mutation(async ({ ctx, input }) => {
+		.mutation(async ({ input }) => {
 			// Peso de canal del día (verificado si existe, si no el comprado)
 			const buys = await db
 				.select({
@@ -656,12 +657,7 @@ export const yieldsRouter = router({
 					verif: channelPurchases.verified_kg,
 				})
 				.from(channelPurchases)
-				.where(
-					and(
-						eq(channelPurchases.user_uid, ctx.user.id),
-						eq(channelPurchases.purchase_date, input.date),
-					),
-				);
+				.where(eq(channelPurchases.purchase_date, input.date));
 			const totalCanalKg = buys.reduce(
 				(a, b) =>
 					a + (b.verif != null ? Number(b.verif) : Number(b.total) || 0),
@@ -1152,11 +1148,8 @@ export const yieldsRouter = router({
 		}),
 
 	// Comparativa de rendimiento por proveedor (de todas las hojas)
-	byProvider: protectedProcedure.input(z.void()).query(async ({ ctx }) => {
-		const sheets = await db
-			.select()
-			.from(yieldSheets)
-			.where(eq(yieldSheets.user_uid, ctx.user.id));
+	byProvider: protectedProcedure.input(z.void()).query(async () => {
+		const sheets = await db.select().from(yieldSheets);
 
 		const agg = new Map<
 			string,
@@ -1190,19 +1183,16 @@ export const yieldsRouter = router({
 		}));
 	}),
 
-	// Detalle de una hoja con sus renglones (solo su dueño o un admin)
+	// Detalle de una hoja con sus renglones (datos compartidos del negocio)
 	get: protectedProcedure
 		.input(z.object({ id: z.number() }))
-		.query(async ({ ctx, input }) => {
+		.query(async ({ input }) => {
 			const [sheet] = await db
 				.select()
 				.from(yieldSheets)
 				.where(eq(yieldSheets.id, input.id))
 				.limit(1);
 			if (!sheet) return null;
-			if (ctx.user.role !== "admin" && sheet.user_uid !== ctx.user.id) {
-				return null;
-			}
 			const items = await db
 				.select()
 				.from(yieldSheetItems)

@@ -107,13 +107,13 @@ describe("yields: permisos por rol", () => {
 		expect(res).toBeDefined();
 	});
 
-	it("get solo devuelve la hoja a su dueño o a un admin", async () => {
+	it("get devuelve la hoja a cualquier cuenta con sesión (datos compartidos)", async () => {
 		const [s] = await db
 			.insert(yieldSheets)
 			.values({ num_canales: 1, kg_comprado: "100.000", user_uid: "otro" })
 			.returning({ id: yieldSheets.id });
-		expect(await yieldsAs("cajero").get({ id: s.id })).toBeNull();
-		expect(await yieldsAs("almacen").get({ id: s.id })).toBeNull();
+		expect(await yieldsAs("cajero").get({ id: s.id })).not.toBeNull();
+		expect(await yieldsAs("almacen").get({ id: s.id })).not.toBeNull();
 		expect(await yieldsAs("cajero", "otro").get({ id: s.id })).not.toBeNull();
 		expect(await yieldsAs("admin").get({ id: s.id })).not.toBeNull();
 	});

@@ -1381,7 +1381,6 @@ export const productsRouter = router({
 						and(
 							sql`LOWER(${products.name}) LIKE '%canal%'`,
 							eq(products.is_parent_product, true),
-							eq(products.user_uid, uid),
 						),
 					);
 
