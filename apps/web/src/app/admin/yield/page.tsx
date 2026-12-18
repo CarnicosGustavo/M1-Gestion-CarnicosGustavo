@@ -24,6 +24,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AiSuggestBar } from "@/components/antonella-ai-kit";
 import { useAntonella } from "@/components/antonella-dock";
+import { AvisoSinPermiso, usePuede } from "@/components/rol-provider";
 import { useTRPC } from "@/lib/trpc/client";
 
 type Row = {
@@ -81,6 +82,8 @@ const fmt = (n: number) => `${n.toFixed(2)} kg`;
 
 export default function YieldPage() {
 	const trpc = useTRPC();
+	const puedeHojas = usePuede("hojasDespiece");
+	const puedeCalibrar = usePuede("calibrarRendimiento");
 	const antonella = useAntonella();
 	const queryClient = useQueryClient();
 
@@ -281,6 +284,7 @@ export default function YieldPage() {
 	);
 
 	const calibrate = () => {
+		if (!puedeCalibrar) return;
 		if (
 			!window.confirm(
 				"¿Volcar los pesos reales pesados de este día a las recetas? Recalcula el % de cada pieza que se pesó hoy (las que no se pesaron se conservan). Esto actualiza las recetas globales.",
@@ -342,6 +346,7 @@ export default function YieldPage() {
 	}
 
 	function save() {
+		if (!puedeHojas) return;
 		const items = rows
 			.filter((r) => r.productName.trim() && (r.pieces || r.kg))
 			.map((r, idx) => ({
@@ -375,11 +380,17 @@ export default function YieldPage() {
 						proveedor.
 					</p>
 				</div>
-				<Button onClick={save} disabled={createMutation.isPending}>
-					<SaveIcon className="mr-2 h-4 w-4" />
-					{createMutation.isPending ? "Guardando…" : "Guardar hoja"}
-				</Button>
+				{puedeHojas && (
+					<Button onClick={save} disabled={createMutation.isPending}>
+						<SaveIcon className="mr-2 h-4 w-4" />
+						{createMutation.isPending ? "Guardando…" : "Guardar hoja"}
+					</Button>
+				)}
 			</div>
+
+			{!puedeHojas && (
+				<AvisoSinPermiso texto="Guardar hojas de despiece y calibrar recetas es solo para administración. Aquí puedes consultar el rendimiento." />
+			)}
 
 			{/* Antonella: estimar pesos faltantes desde las recetas */}
 			<AiSuggestBar
@@ -574,19 +585,21 @@ export default function YieldPage() {
 								? `${dayBuy.usaVerif ? "Recibido en CEDIS" : "Compra del día"}: ${dayBuy.canales} canales · ${dayBuy.kg.toLocaleString("es-MX", { maximumFractionDigits: 0 })} kg${dayBuy.prov ? ` · ${dayBuy.prov}` : ""}`
 								: "No hay compra registrada para este día. Captúrala en “Compra del día”."}
 						</p>
-						<Button
-							variant="outline"
-							size="sm"
-							className="shrink-0 border-blue-400 text-blue-700 hover:bg-blue-50"
-							disabled={calibrateMutation.isPending || dayBuy.kg <= 0}
-							onClick={calibrate}
-							title="Recalcula el % de cada pieza en las recetas con los pesos reales pesados hoy"
-						>
-							<SparklesIcon className="mr-2 h-4 w-4" />
-							{calibrateMutation.isPending
-								? "Calibrando…"
-								: "Calibrar recetas con el día"}
-						</Button>
+						{puedeCalibrar && (
+							<Button
+								variant="outline"
+								size="sm"
+								className="shrink-0 border-blue-400 text-blue-700 hover:bg-blue-50"
+								disabled={calibrateMutation.isPending || dayBuy.kg <= 0}
+								onClick={calibrate}
+								title="Recalcula el % de cada pieza en las recetas con los pesos reales pesados hoy"
+							>
+								<SparklesIcon className="mr-2 h-4 w-4" />
+								{calibrateMutation.isPending
+									? "Calibrando…"
+									: "Calibrar recetas con el día"}
+							</Button>
+						)}
 					</div>
 				</CardContent>
 			</Card>

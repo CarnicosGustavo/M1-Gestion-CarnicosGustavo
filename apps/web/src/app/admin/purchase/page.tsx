@@ -35,6 +35,7 @@ import {
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { AvisoSinPermiso, usePuede } from "@/components/rol-provider";
 import { useTRPC } from "@/lib/trpc/client";
 
 type Row = {
@@ -90,6 +91,7 @@ const intval = (s: string) => Number.parseInt(s, 10) || 0;
 
 export default function PurchaseDayPage() {
 	const trpc = useTRPC();
+	const puedeGuardar = usePuede("guardarCompras");
 	const queryClient = useQueryClient();
 	const [date, setDate] = useState(todayISO());
 	const [rows, setRows] = useState<Row[]>(emptyRows());
@@ -218,6 +220,7 @@ export default function PurchaseDayPage() {
 	};
 
 	const save = () => {
+		if (!puedeGuardar) return;
 		saveMutation.mutate({
 			date,
 			rows: rows.map((r) => ({
@@ -246,11 +249,18 @@ export default function PurchaseDayPage() {
 						proveedor. Es la base para el rendimiento.
 					</p>
 				</div>
-				<Button onClick={save} disabled={saveMutation.isPending}>
+				<Button
+					onClick={save}
+					disabled={saveMutation.isPending || !puedeGuardar}
+				>
 					<SaveIcon className="mr-2 h-4 w-4" />
 					{saveMutation.isPending ? "Guardando…" : "Guardar compra del día"}
 				</Button>
 			</div>
+
+			{!puedeGuardar && (
+				<AvisoSinPermiso texto="Tu rol no puede guardar la compra del día. Puedes consultarla; para registrarla pide a un administrador, almacén o cajero." />
+			)}
 
 			{/* Día de operación */}
 			<Card>

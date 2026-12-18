@@ -1,4 +1,5 @@
 import { AdminLayout } from "@/components/admin-layout";
+import { RolProvider } from "@/components/rol-provider";
 import { getAuthUser } from "@/lib/auth-guard";
 
 export const dynamic = "force-dynamic";
@@ -10,5 +11,9 @@ export default async function Layout({
 	children: React.ReactNode;
 }>) {
 	const user = await getAuthUser();
-	return <AdminLayout userRole={user?.role ?? null}>{children}</AdminLayout>;
+	return (
+		<RolProvider rol={user?.role ?? null}>
+			<AdminLayout userRole={user?.role ?? null}>{children}</AdminLayout>
+		</RolProvider>
+	);
 }

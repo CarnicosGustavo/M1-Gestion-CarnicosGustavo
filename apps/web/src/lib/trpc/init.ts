@@ -10,6 +10,7 @@ import {
 	type UserRole,
 	withRole,
 } from "@finopenpos/api";
+import { rolesCon } from "@finopenpos/api/permissions";
 import { getAuthUser } from "@/lib/auth-guard";
 
 export {
@@ -23,6 +24,17 @@ export {
 	withRole,
 };
 export type { TRPCContext, UserRole };
+
+// Procedimientos de compras y CEDIS (P30-4). Los roles salen de
+// `@finopenpos/api/permissions`, la misma fuente que usa la UI.
+export const comprasProcedure = withRole(...rolesCon("guardarCompras"));
+export const cedisProcedure = withRole(...rolesCon("cedis"));
+export const compraProveedorProcedure = withRole(
+	...rolesCon("compraProveedor"),
+);
+export const registrarCanalProcedure = withRole(...rolesCon("registrarCanal"));
+export const calibrarProcedure = withRole(...rolesCon("calibrarRendimiento"));
+export const hojasProcedure = withRole(...rolesCon("hojasDespiece"));
 
 export const createTRPCContext = async (): Promise<TRPCContext> => {
 	const user = await getAuthUser();

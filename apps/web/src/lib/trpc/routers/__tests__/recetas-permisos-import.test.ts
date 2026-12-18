@@ -79,11 +79,6 @@ describe("yields: permisos por rol", () => {
 				yieldsAs(role).calibrateFromDay({ date: "2026-10-01" }),
 			).rejects.toMatchObject(FORBIDDEN);
 		});
-		it(`${role} recibe FORBIDDEN en savePurchases`, async () => {
-			await expect(
-				yieldsAs(role).savePurchases({ date: "2026-10-01", rows: [] }),
-			).rejects.toMatchObject(FORBIDDEN);
-		});
 		it(`${role} recibe FORBIDDEN en create/update/delete de hojas`, async () => {
 			const sheet = {
 				numCanales: 1,
@@ -102,22 +97,8 @@ describe("yields: permisos por rol", () => {
 		});
 	}
 
-	it("cajero recibe FORBIDDEN en saveCedis; almacén y admin pasan el guard", async () => {
-		const input = { date: "2026-10-01", rows: [] } as any;
-		await expect(yieldsAs("cajero").saveCedis(input)).rejects.toMatchObject(
-			FORBIDDEN,
-		);
-		for (const role of ["almacen", "admin"] as const) {
-			let err: unknown = null;
-			try {
-				await yieldsAs(role).saveCedis(input);
-			} catch (e) {
-				err = e;
-			}
-			expect((err as any)?.code).not.toBe("FORBIDDEN");
-		}
-	});
-
+	// P30-4 (relajado): savePurchases y CEDIS ya admiten a cajero. La matriz
+	// completa por rol está en yields-permisos-rol.test.ts.
 	it("admin puede ejecutar savePurchases", async () => {
 		const res = await yieldsAs("admin").savePurchases({
 			date: "2026-10-01",

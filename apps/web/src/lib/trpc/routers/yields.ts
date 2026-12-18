@@ -16,8 +16,11 @@ import {
 } from "@/lib/orders/demand-sql";
 import { despieceRecipeFilter } from "@/lib/recipes/effective-recipes";
 import {
-	adminProcedure,
-	almacenProcedure,
+	calibrarProcedure,
+	cedisProcedure,
+	compraProveedorProcedure,
+	comprasProcedure,
+	hojasProcedure,
 	protectedProcedure,
 	router,
 } from "../init";
@@ -253,7 +256,7 @@ export const yieldsRouter = router({
 	// Agrega un proveedor al día directamente desde CEDIS (sin pasar por la
 	// Compra del día). Crea un renglón de channel_purchases con solo el nombre;
 	// el peso en pie (para la merma) se completa luego en la Compra del día.
-	addCedisSupplier: almacenProcedure
+	addCedisSupplier: cedisProcedure
 		.input(z.object({ date: z.string(), supplier: z.string().min(1) }))
 		.output(z.object({ id: z.number() }))
 		.mutation(async ({ ctx, input }) => {
@@ -269,7 +272,7 @@ export const yieldsRouter = router({
 		}),
 
 	// Guarda la verificación CEDIS: calcula verified_canales/_kg y persiste detalle.
-	saveCedis: almacenProcedure
+	saveCedis: cedisProcedure
 		.input(
 			z.object({
 				rows: z.array(
@@ -319,7 +322,7 @@ export const yieldsRouter = router({
 		}),
 
 	// Guarda la compra en pie de un día: reemplaza los renglones de esa fecha
-	savePurchases: adminProcedure
+	savePurchases: comprasProcedure
 		.input(
 			z.object({
 				date: z.string(),
@@ -423,7 +426,7 @@ export const yieldsRouter = router({
 	// Registra una compra de productos de proveedor: suma al inventario (piezas
 	// y/o kg) y deja una transacción COMPRA por auditoría. No idempotente: cada
 	// llamada AGREGA (igual que registrar una factura de compra).
-	recordSupplierPurchase: almacenProcedure
+	recordSupplierPurchase: compraProveedorProcedure
 		.input(
 			z.object({
 				date: z.string(),
@@ -643,7 +646,7 @@ export const yieldsRouter = router({
 	//  - Para piezas del canal (1er nivel): % = kg de la pieza / kg del canal.
 	//  - Para sub-piezas (2º nivel): % = kg de la pieza / kg de su pieza padre
 	//    (solo si el padre también se pesó). Lo no pesado se conserva.
-	calibrateFromDay: adminProcedure
+	calibrateFromDay: calibrarProcedure
 		.input(z.object({ date: z.string() }))
 		.mutation(async ({ ctx, input }) => {
 			// Peso de canal del día (verificado si existe, si no el comprado)
@@ -1209,7 +1212,7 @@ export const yieldsRouter = router({
 		}),
 
 	// Crear hoja nueva con sus renglones
-	create: adminProcedure.input(sheetInput).mutation(async ({ ctx, input }) => {
+	create: hojasProcedure.input(sheetInput).mutation(async ({ ctx, input }) => {
 		return db.transaction(async (tx) => {
 			const [sheet] = await tx
 				.insert(yieldSheets)
@@ -1241,7 +1244,7 @@ export const yieldsRouter = router({
 	}),
 
 	// Actualizar hoja: reemplaza cabecera + renglones
-	update: adminProcedure
+	update: hojasProcedure
 		.input(sheetInput.extend({ id: z.number() }))
 		.mutation(async ({ input }) => {
 			return db.transaction(async (tx) => {
@@ -1278,7 +1281,7 @@ export const yieldsRouter = router({
 			});
 		}),
 
-	delete: adminProcedure
+	delete: hojasProcedure
 		.input(z.object({ id: z.number() }))
 		.mutation(async ({ input }) => {
 			await db.delete(yieldSheets).where(eq(yieldSheets.id, input.id));
