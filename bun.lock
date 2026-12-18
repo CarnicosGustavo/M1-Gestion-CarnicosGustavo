@@ -124,6 +124,7 @@
       "name": "@finopenpos/auth",
       "version": "0.0.0",
       "dependencies": {
+        "@finopenpos/api": "workspace:*",
         "better-auth": "catalog:",
       },
       "devDependencies": {

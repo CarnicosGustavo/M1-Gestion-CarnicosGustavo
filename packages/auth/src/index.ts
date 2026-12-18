@@ -1,3 +1,4 @@
+import { esRolValido } from "@finopenpos/api/permissions";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthMiddleware } from "better-auth/api";
@@ -63,6 +64,45 @@ export function createAuth({
 					});
 				}
 			}),
+		},
+		// Roles estrictos (I-1): la columna user.role es obligatoria y solo
+		// admite admin, almacen o cajero. Se declara como campo adicional para
+		// que el alta la escriba en el mismo INSERT (ya no hay DEFAULT 'user').
+		user: {
+			additionalFields: {
+				role: {
+					type: "string",
+					required: false,
+					input: true,
+				},
+			},
+		},
+		databaseHooks: {
+			user: {
+				create: {
+					// Ninguna cuenta nueva puede nacer sin rol válido.
+					before: async (u) => {
+						if (!esRolValido((u as { role?: unknown }).role)) {
+							throw new APIError("BAD_REQUEST", {
+								message:
+									"El rol es obligatorio y debe ser admin, almacen o cajero",
+							});
+						}
+					},
+				},
+				update: {
+					// Tampoco se puede dejar a un usuario sin rol válido al editarlo.
+					before: async (u) => {
+						const role = (u as { role?: unknown }).role;
+						if (role !== undefined && !esRolValido(role)) {
+							throw new APIError("BAD_REQUEST", {
+								message:
+									"El rol es obligatorio y debe ser admin, almacen o cajero",
+							});
+						}
+					},
+				},
+			},
 		},
 		plugins: [nextCookies()],
 	});

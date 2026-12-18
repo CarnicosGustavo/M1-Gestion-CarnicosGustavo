@@ -20,13 +20,13 @@ export default function SignupForm() {
 		<div className="flex min-h-screen flex-col items-center justify-center bg-background">
 			<div className="mx-auto w-full max-w-md space-y-6">
 				<div className="flex flex-col items-center space-y-2">
-					<div className="text-center text-lg font-semibold">{CLIENT_NAME}</div>
-					<h2 className="text-2xl font-bold">{t("title")}</h2>
-					<p className="text-sm text-muted-foreground">{t("subtitle")}</p>
+					<div className="text-center font-semibold text-lg">{CLIENT_NAME}</div>
+					<h2 className="font-bold text-2xl">{t("title")}</h2>
+					<p className="text-muted-foreground text-sm">{t("subtitle")}</p>
 				</div>
 				<Card>
 					<form>
-						<CardContent className="space-y-4 mt-4">
+						<CardContent className="mt-4 space-y-4">
 							<div className="grid gap-2">
 								<Label htmlFor="name">{t("name")}</Label>
 								<Input
@@ -66,22 +66,28 @@ export default function SignupForm() {
 								<select
 									id="role"
 									name="role"
-									defaultValue="cajero"
+									defaultValue=""
+									required
 									className="h-9 rounded-md border border-input bg-transparent px-3 text-sm"
 								>
+									<option value="" disabled>
+										Elige un rol
+									</option>
 									<option value="cajero">Cajero</option>
 									<option value="almacen">Almacén</option>
 									<option value="admin">Administrador</option>
 								</select>
 							</div>
 							{created && (
-								<p className="text-sm text-green-600">Usuario creado.</p>
+								<p className="text-green-600 text-sm">Usuario creado.</p>
 							)}
 							{error && (
-								<p className="text-sm text-destructive">
+								<p className="text-destructive text-sm">
 									{error === "forbidden"
 										? "Solo un administrador puede crear usuarios."
-										: "No se pudo crear el usuario (¿correo ya registrado o contraseña inválida?)."}
+										: error === "invalid-role"
+											? "Elige un rol válido: administrador, almacén o cajero."
+											: "No se pudo crear el usuario (¿correo ya registrado o contraseña inválida?)."}
 								</p>
 							)}
 						</CardContent>
@@ -89,7 +95,7 @@ export default function SignupForm() {
 							<Button className="w-full" formAction={signup}>
 								{t("submit")}
 							</Button>
-							<p className="text-sm text-center text-muted-foreground">
+							<p className="text-center text-muted-foreground text-sm">
 								<Link
 									href="/admin"
 									className="text-primary underline-offset-4 hover:underline"
@@ -100,7 +106,7 @@ export default function SignupForm() {
 						</CardFooter>
 					</form>
 				</Card>
-				<div className="text-center text-xs text-muted-foreground">
+				<div className="text-center text-muted-foreground text-xs">
 					{PROJECT_CREDIT}
 				</div>
 			</div>

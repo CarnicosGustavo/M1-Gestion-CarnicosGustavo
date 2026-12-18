@@ -94,7 +94,13 @@ async function seedAuthUser(options: {
 
 	const created = (
 		await auth.api.signUpEmail({
-			body: { name: DEMO_NAME, email: DEMO_EMAIL, password: seedPassword() },
+			// Roles estrictos (I-1): el rol va en el alta (sin DEFAULT 'user').
+			body: {
+				name: DEMO_NAME,
+				email: DEMO_EMAIL,
+				password: seedPassword(),
+				role: "admin",
+			},
 			headers: options.headers,
 		})
 	).user.id;

@@ -3,6 +3,7 @@ import {
 	bigint,
 	bigserial,
 	boolean,
+	check,
 	date,
 	foreignKey,
 	index,
@@ -75,13 +76,15 @@ export const user = pgTable(
 		createdAt: tstz("created_at").notNull().defaultNow(),
 		updatedAt: tstz("updated_at").notNull().defaultNow(),
 		// Campos de negocio adicionales
-		role: text("role").default("user"),
+		// Roles estrictos (I-1): obligatorio y solo admin, almacen o cajero.
+		role: text("role").notNull(),
 		openId: varchar("openId"),
 		loginMethod: varchar("loginMethod"),
 		lastSignedIn: tstz("lastSignedIn").defaultNow(),
 		user_uid: varchar("user_uid", { length: 255 }),
 	},
 	(t) => [
+		check("user_role_valido", sql`${t.role} IN ('admin', 'cajero', 'almacen')`),
 		unique("user_email_key1").on(t.email),
 		unique("user_openId_key1").on(t.openId),
 		uniqueIndex("user_openid_unique").on(t.openId),
