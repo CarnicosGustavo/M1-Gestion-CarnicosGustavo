@@ -28,6 +28,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 	PiggyBankIcon,
 	PlusIcon,
+	RefreshCwIcon,
 	SaveIcon,
 	ScaleIcon,
 	TrashIcon,
@@ -37,6 +38,17 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AvisoSinPermiso, usePuede } from "@/components/rol-provider";
 import { useTRPC } from "@/lib/trpc/client";
+
+type DayRow = {
+	supplier: string;
+	canales: number;
+	kg: number;
+	precio: number;
+	americano: number;
+	nacional: number;
+	verifCanales: number;
+	verifKg: number;
+};
 
 type Row = {
 	key: string;
@@ -95,36 +107,28 @@ export default function PurchaseDayPage() {
 	const queryClient = useQueryClient();
 	const [date, setDate] = useState(todayISO());
 	const [rows, setRows] = useState<Row[]>(emptyRows());
+	// Concurrencia optimista (PR #42, CCB I-1): versión del día tal como se
+	// cargó; se manda al guardar y el servidor rechaza con CONFLICT si otra
+	// cuenta cambió el día mientras tanto.
+	const [version, setVersion] = useState<string | null>(null);
+	const [conflicto, setConflicto] = useState(false);
+	const [recargando, setRecargando] = useState(false);
 
 	const { data: savedDates = [] } = useQuery(
 		trpc.yields.purchaseDates.queryOptions(),
 	) as { data: string[] };
 
-	const byDateOpts = trpc.yields.purchasesByDate.queryOptions({ date });
-	const { data: dayRows } = useQuery(byDateOpts) as {
-		data:
-			| {
-					supplier: string;
-					canales: number;
-					kg: number;
-					precio: number;
-					americano: number;
-					nacional: number;
-					verifCanales: number;
-					verifKg: number;
-			  }[]
-			| undefined;
+	const byDateOpts = trpc.yields.purchaseDay.queryOptions({ date });
+	const { data: day, refetch: refetchDay } = useQuery(byDateOpts) as {
+		data: { rows: DayRow[]; version: string } | undefined;
+		refetch: () => Promise<{ data?: { rows: DayRow[]; version: string } }>;
 	};
 
-	// Carga los renglones del día seleccionado (cuando cambia la fecha / datos)
-	const loadedFor = useRef<string>("");
-	useEffect(() => {
-		if (dayRows === undefined) return;
-		if (loadedFor.current === date) return;
-		loadedFor.current = date;
-		if (dayRows.length > 0) {
+	const aplicarDia = (d: { rows: DayRow[]; version: string }) => {
+		setVersion(d.version);
+		if (d.rows.length > 0) {
 			setRows(
-				dayRows.map((r) => ({
+				d.rows.map((r) => ({
 					key: newKey(),
 					supplier: r.supplier,
 					canales: r.canales ? String(r.canales) : "",
@@ -139,15 +143,49 @@ export default function PurchaseDayPage() {
 		} else {
 			setRows(emptyRows());
 		}
+	};
+
+	// Carga los renglones del día seleccionado (cuando cambia la fecha / datos)
+	const loadedFor = useRef<string>("");
+	useEffect(() => {
+		if (day === undefined) return;
+		if (loadedFor.current === date) return;
+		loadedFor.current = date;
+		setConflicto(false);
+		aplicarDia(day);
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [dayRows, date]);
+	}, [day, date]);
+
+	// Trae de nuevo el día desde el servidor (descarta lo capturado en pantalla).
+	const recargarDia = async () => {
+		setRecargando(true);
+		try {
+			const res = await refetchDay();
+			if (!res.data) {
+				toast.error("No se pudo recargar el día. Intenta de nuevo.");
+				return;
+			}
+			loadedFor.current = date;
+			aplicarDia(res.data);
+			setConflicto(false);
+			toast.success("Compras del día recargadas");
+		} finally {
+			setRecargando(false);
+		}
+	};
 
 	const saveMutation = useMutation(
 		trpc.yields.savePurchases.mutationOptions({
 			onSuccess: (d: any) => {
 				toast.success(`Compra del día guardada (${d.count} proveedor(es))`);
+				setConflicto(false);
+				// La pantalla queda con la versión recién guardada.
+				if (typeof d.version === "string") setVersion(d.version);
 				queryClient.invalidateQueries({
 					queryKey: trpc.yields.purchaseDates.queryOptions().queryKey,
+				});
+				queryClient.invalidateQueries({
+					queryKey: trpc.yields.purchaseDay.queryOptions({ date }).queryKey,
 				});
 				queryClient.invalidateQueries({
 					queryKey: trpc.yields.purchasesByDate.queryOptions({ date }).queryKey,
@@ -156,7 +194,16 @@ export default function PurchaseDayPage() {
 					queryKey: trpc.yields.latestPurchase.queryOptions().queryKey,
 				});
 			},
-			onError: (e: any) => toast.error(e.message ?? "Error al guardar"),
+			onError: (e: any) => {
+				if (e?.data?.code === "CONFLICT") {
+					setConflicto(true);
+					toast.error(
+						"Otro usuario modificó las compras de este día. No se guardó nada.",
+					);
+					return;
+				}
+				toast.error(e.message ?? "Error al guardar");
+			},
 		}),
 	);
 
@@ -221,8 +268,13 @@ export default function PurchaseDayPage() {
 
 	const save = () => {
 		if (!puedeGuardar) return;
+		if (version === null) {
+			toast.error("Espera a que carguen las compras del día antes de guardar.");
+			return;
+		}
 		saveMutation.mutate({
 			date,
+			expectedVersion: version,
 			rows: rows.map((r) => ({
 				supplier: r.supplier,
 				canales: intval(r.americano) + intval(r.nacional),
@@ -251,12 +303,35 @@ export default function PurchaseDayPage() {
 				</div>
 				<Button
 					onClick={save}
-					disabled={saveMutation.isPending || !puedeGuardar}
+					disabled={
+						saveMutation.isPending ||
+						!puedeGuardar ||
+						conflicto ||
+						version === null
+					}
 				>
 					<SaveIcon className="mr-2 h-4 w-4" />
 					{saveMutation.isPending ? "Guardando…" : "Guardar compra del día"}
 				</Button>
 			</div>
+
+			{conflicto && (
+				<div
+					role="alert"
+					className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-400 bg-amber-50 p-4 text-amber-900 text-sm dark:bg-amber-950/40 dark:text-amber-100"
+				>
+					<p>
+						<strong>Otro usuario modificó las compras de este día</strong>{" "}
+						mientras la tenías abierta. No se guardó nada, para no borrar sus
+						cambios. Recarga el día para ver lo que guardó y vuelve a capturar
+						tus cambios (al recargar se pierde lo que escribiste aquí).
+					</p>
+					<Button variant="outline" onClick={recargarDia} disabled={recargando}>
+						<RefreshCwIcon className="mr-2 h-4 w-4" />
+						{recargando ? "Recargando…" : "Recargar el día"}
+					</Button>
+				</div>
+			)}
 
 			{!puedeGuardar && (
 				<AvisoSinPermiso texto="Tu rol no puede guardar la compra del día. Puedes consultarla; para registrarla pide a un administrador, almacén o cajero." />

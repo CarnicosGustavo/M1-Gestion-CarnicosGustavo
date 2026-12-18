@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { and, desc, eq, ilike, sql } from "drizzle-orm";
 import { z } from "zod/v4";
@@ -22,6 +23,7 @@ import {
 	compraProveedorProcedure,
 	comprasProcedure,
 	hojasProcedure,
+	lecturaOperativaProcedure,
 	protectedProcedure,
 	router,
 } from "../init";
@@ -122,9 +124,87 @@ async function syncCanalStock(tx: Tx): Promise<void> {
 	}
 }
 
+// ── Concurrencia optimista de la compra del día (PR #42, revisión CCB I-1) ──
+// savePurchases reemplaza TODOS los renglones del día (de todas las cuentas).
+// Para que una pantalla abierta con datos viejos no borre lo que otra cuenta
+// agregó o cambió mientras tanto, al cargar el día el servidor entrega una
+// "versión" (firma determinista de los renglones guardados de esa fecha) y al
+// guardar exige esa versión: si cambió, responde CONFLICT sin tocar nada.
+type FilaCompra = typeof channelPurchases.$inferSelect;
+
+/** Ejecutor de consultas: la conexión normal o una transacción. */
+type DbOrTx = typeof db | Tx;
+
+function estable(v: unknown): string {
+	if (v === null || v === undefined) return "null";
+	if (Array.isArray(v)) return `[${v.map(estable).join(",")}]`;
+	if (typeof v === "object") {
+		const o = v as Record<string, unknown>;
+		return `{${Object.keys(o)
+			.sort()
+			.map((k) => `${JSON.stringify(k)}:${estable(o[k])}`)
+			.join(",")}}`;
+	}
+	return JSON.stringify(v);
+}
+
+/**
+ * Firma determinista del estado guardado de un día. Incluye el id y todos los
+ * campos de negocio de cada renglón, así cambia si otra cuenta agrega,
+ * modifica (también la verificación CEDIS) o borra renglones. Un día vacío
+ * tiene su propia firma fija.
+ */
+export function versionComprasDia(date: string, rows: FilaCompra[]): string {
+	const canon = [...rows]
+		.sort((a, b) => a.id - b.id)
+		.map((r) => [
+			r.id,
+			r.supplier ?? null,
+			r.qty_americano ?? 0,
+			r.qty_nacional ?? 0,
+			r.num_medias ?? 0,
+			Number(r.total_kg ?? 0),
+			r.price_per_kg == null ? null : Number(r.price_per_kg),
+			r.verified_canales ?? null,
+			r.verified_kg == null ? null : Number(r.verified_kg),
+			estable(r.cedis_detail ?? null),
+		]);
+	return createHash("sha256")
+		.update(estable([date, canon]))
+		.digest("hex")
+		.slice(0, 32);
+}
+
+async function filasComprasDia(q: DbOrTx, date: string): Promise<FilaCompra[]> {
+	return q
+		.select()
+		.from(channelPurchases)
+		.where(eq(channelPurchases.purchase_date, date))
+		.orderBy(channelPurchases.id);
+}
+
+/** Forma que consume la pantalla de Compra del día. */
+function mapCompraDia(r: FilaCompra) {
+	return {
+		id: r.id,
+		supplier: r.supplier ?? "",
+		canales: r.num_medias,
+		kg: Number(r.total_kg),
+		precio: r.price_per_kg != null ? Number(r.price_per_kg) : 0,
+		americano: r.qty_americano,
+		nacional: r.qty_nacional,
+		verifCanales:
+			(r as any).verified_canales != null
+				? Number((r as any).verified_canales)
+				: 0,
+		verifKg:
+			(r as any).verified_kg != null ? Number((r as any).verified_kg) : 0,
+	};
+}
+
 export const yieldsRouter = router({
 	// Lista de hojas recientes con totales
-	list: protectedProcedure.input(z.void()).query(async () => {
+	list: lecturaOperativaProcedure.input(z.void()).query(async () => {
 		const sheets = await db
 			.select()
 			.from(yieldSheets)
@@ -157,7 +237,7 @@ export const yieldsRouter = router({
 	}),
 
 	// Fechas con compra registrada (para el selector de día)
-	purchaseDates: protectedProcedure.input(z.void()).query(async () => {
+	purchaseDates: lecturaOperativaProcedure.input(z.void()).query(async () => {
 		const rows = await db
 			.selectDistinct({ date: channelPurchases.purchase_date })
 			.from(channelPurchases)
@@ -166,34 +246,29 @@ export const yieldsRouter = router({
 	}),
 
 	// Compra en pie de un día (renglones por proveedor)
-	purchasesByDate: protectedProcedure
+	purchasesByDate: lecturaOperativaProcedure
 		.input(z.object({ date: z.string() }))
 		.query(async ({ input }) => {
-			const rows = await db
-				.select()
-				.from(channelPurchases)
-				.where(eq(channelPurchases.purchase_date, input.date))
-				.orderBy(channelPurchases.id);
-			return rows.map((r) => ({
-				id: r.id,
-				supplier: r.supplier ?? "",
-				canales: r.num_medias,
-				kg: Number(r.total_kg),
-				precio: r.price_per_kg != null ? Number(r.price_per_kg) : 0,
-				americano: r.qty_americano,
-				nacional: r.qty_nacional,
-				verifCanales:
-					(r as any).verified_canales != null
-						? Number((r as any).verified_canales)
-						: 0,
-				verifKg:
-					(r as any).verified_kg != null ? Number((r as any).verified_kg) : 0,
-			}));
+			const rows = await filasComprasDia(db, input.date);
+			return rows.map(mapCompraDia);
+		}),
+
+	// Compra del día con su versión (concurrencia optimista, CCB I-1).
+	// La pantalla /admin/purchase carga aquí: recibe los renglones y la firma
+	// del estado guardado, que luego manda como expectedVersion al guardar.
+	purchaseDay: lecturaOperativaProcedure
+		.input(z.object({ date: z.string() }))
+		.query(async ({ input }) => {
+			const rows = await filasComprasDia(db, input.date);
+			return {
+				rows: rows.map(mapCompraDia),
+				version: versionComprasDia(input.date, rows),
+			};
 		}),
 
 	// Verificación CEDIS de un día: por proveedor, peso canal×canal o total.
 	// Devuelve también el total pesado del día (para la reconciliación del Lote).
-	cedisDay: protectedProcedure
+	cedisDay: lecturaOperativaProcedure
 		.input(z.object({ date: z.string() }))
 		.query(async ({ input }) => {
 			const rowsRaw = await db
@@ -316,6 +391,9 @@ export const yieldsRouter = router({
 		.input(
 			z.object({
 				date: z.string(),
+				// Versión que devolvió purchaseDay al cargar el día (CCB I-1).
+				// Obligatoria: sin ella no se puede saber si la pantalla está vieja.
+				expectedVersion: z.string().min(1),
 				rows: z.array(
 					z.object({
 						supplier: z.string().default(""),
@@ -332,6 +410,22 @@ export const yieldsRouter = router({
 		)
 		.mutation(async ({ ctx, input }) => {
 			return db.transaction(async (tx) => {
+				// Bloquea las escrituras sobre channel_purchases hasta el fin de
+				// la transacción (addCedisSupplier, saveCedis,
+				// registerChannelPurchase u otro savePurchases), para que nadie
+				// inserte o cambie un renglón entre la comparación de versión y
+				// el borrado. Las lecturas no se bloquean.
+				await tx.execute(
+					sql`LOCK TABLE channel_purchases IN SHARE ROW EXCLUSIVE MODE`,
+				);
+				const actual = await filasComprasDia(tx, input.date);
+				if (versionComprasDia(input.date, actual) !== input.expectedVersion) {
+					throw new TRPCError({
+						code: "CONFLICT",
+						message:
+							"Otro usuario modificó las compras de este día mientras la tenías abierta. No se guardó nada para no borrar sus cambios: recarga el día y vuelve a capturar.",
+					});
+				}
 				// Reemplaza los renglones del día de todas las cuentas (datos
 				// compartidos). user_uid de los renglones nuevos = quien guarda.
 				await tx
@@ -362,13 +456,20 @@ export const yieldsRouter = router({
 				// Despiece ve "canales disponibles" sin doble conteo al re-guardar.
 				await syncCanalStock(tx);
 
-				return { success: true, count: valid.length };
+				// Nueva versión del día para que la misma pantalla pueda volver
+				// a guardar sin recargar.
+				const nuevas = await filasComprasDia(tx, input.date);
+				return {
+					success: true,
+					count: valid.length,
+					version: versionComprasDia(input.date, nuevas),
+				};
 			});
 		}),
 
 	// ── PRODUCTOS DE PROVEEDOR (compra directa, no salen de un canal) ──
 	// Lista los productos marcados como "Compra" (category='Compra'), con stock.
-	supplierProducts: protectedProcedure
+	supplierProducts: lecturaOperativaProcedure
 		.input(z.void())
 		.output(
 			z.array(
@@ -485,7 +586,7 @@ export const yieldsRouter = router({
 		}),
 
 	// Historial de compras de proveedor de un día (transacciones COMPRA).
-	supplierPurchaseHistory: protectedProcedure
+	supplierPurchaseHistory: lecturaOperativaProcedure
 		.input(z.object({ date: z.string() }))
 		.query(async ({ input }) => {
 			const res = executeRows<{
@@ -518,7 +619,7 @@ export const yieldsRouter = router({
 		}),
 
 	// Última compra de canales registrada (para auto-rellenar la hoja)
-	latestPurchase: protectedProcedure.input(z.void()).query(async () => {
+	latestPurchase: lecturaOperativaProcedure.input(z.void()).query(async () => {
 		const [p] = await db
 			.select()
 			.from(channelPurchases)
@@ -584,7 +685,7 @@ export const yieldsRouter = router({
 	// Cierre del día: por producto, Entró (producido) − Salió (vendido) = Quedó.
 	//  - Entró: producción y compras del día (DESPIECE/PRODUCCION/PESAJE/COMPRA, piezas/kg positivos)
 	//  - Salió: ventas del día (VENTA, en valor absoluto)
-	cierre: protectedProcedure
+	cierre: lecturaOperativaProcedure
 		.input(z.object({ date: z.string() }))
 		.output(
 			z.object({
@@ -1148,7 +1249,7 @@ export const yieldsRouter = router({
 		}),
 
 	// Comparativa de rendimiento por proveedor (de todas las hojas)
-	byProvider: protectedProcedure.input(z.void()).query(async () => {
+	byProvider: lecturaOperativaProcedure.input(z.void()).query(async () => {
 		const sheets = await db.select().from(yieldSheets);
 
 		const agg = new Map<
@@ -1184,7 +1285,7 @@ export const yieldsRouter = router({
 	}),
 
 	// Detalle de una hoja con sus renglones (datos compartidos del negocio)
-	get: protectedProcedure
+	get: lecturaOperativaProcedure
 		.input(z.object({ id: z.number() }))
 		.query(async ({ input }) => {
 			const [sheet] = await db

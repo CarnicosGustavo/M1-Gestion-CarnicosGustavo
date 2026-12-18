@@ -9,13 +9,13 @@ const src = (rel: string) =>
 describe("puede(): la regla que usa la UI", () => {
 	const casos: [string | null | undefined, boolean[]][] = [
 		// guardarCompras, cedis, compraProveedor, registrarCanal, calibrarRendimiento, hojasDespiece
-		["admin", [true, true, true, true, true, true]],
-		["almacen", [true, true, true, true, false, false]],
-		["cajero", [true, true, true, false, false, false]],
-		["user", [false, false, false, false, false, false]],
-		["", [true, true, true, false, false, false]],
-		[null, [true, true, true, false, false, false]],
-		[undefined, [true, true, true, false, false, false]],
+		["admin", [true, true, true, true, true, true, true]],
+		["almacen", [true, true, true, true, false, false, true]],
+		["cajero", [true, true, true, false, false, false, true]],
+		["user", [false, false, false, false, false, false, false]],
+		["", [true, true, true, false, false, false, true]],
+		[null, [true, true, true, false, false, false, true]],
+		[undefined, [true, true, true, false, false, false, true]],
 	];
 	const orden = [
 		"guardarCompras",
@@ -24,6 +24,7 @@ describe("puede(): la regla que usa la UI", () => {
 		"registrarCanal",
 		"calibrarRendimiento",
 		"hojasDespiece",
+		"leerOperativo",
 	] as const;
 
 	test("cubre todos los permisos definidos", () => {
@@ -86,8 +87,10 @@ describe("UI: lo que el rol no puede usar no se ofrece (sin FORBIDDEN)", () => {
 	test("/admin/purchase deshabilita Guardar sin permiso", () => {
 		const page = src("app/admin/purchase/page.tsx");
 		expect(page).toContain('usePuede("guardarCompras")');
-		expect(page).toContain(
-			"disabled={saveMutation.isPending || !puedeGuardar}",
+		// PR #42 (CCB I-1): además del permiso, Guardar se deshabilita si hay
+		// conflicto de versión o el día aún no cargó.
+		expect(page).toMatch(
+			/disabled=\{\s*saveMutation\.isPending\s*\|\|\s*!puedeGuardar\b/,
 		);
 		expect(page).toContain("if (!puedeGuardar) return;");
 		expect(page).toContain("{!puedeGuardar && (");

@@ -101,6 +101,9 @@ describe("yields: permisos por rol", () => {
 	// completa por rol está en yields-permisos-rol.test.ts.
 	it("admin puede ejecutar savePurchases", async () => {
 		const res = await yieldsAs("admin").savePurchases({
+			expectedVersion: (
+				await yieldsAs("admin").purchaseDay({ date: "2026-10-01" })
+			).version,
 			date: "2026-10-01",
 			rows: [],
 		});

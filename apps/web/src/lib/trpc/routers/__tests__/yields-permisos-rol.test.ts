@@ -193,17 +193,33 @@ interface Accion {
 
 const ACCIONES: Accion[] = [
 	{
+		// PR #42 (CCB I-3): lecturas compartidas solo para roles operativos.
+		// La matriz completa de las 10 lecturas está en yields-multicuenta.test.ts.
+		nombre: "purchasesByDate (lectura)",
+		ruta: "yields",
+		procedimiento: "purchasesByDate",
+		permiso: "leerOperativo",
+		llamar: (i) => yieldsAs(i).purchasesByDate({ date: DIA }),
+		verificar: async (res) => {
+			expect(Array.isArray(res)).toBe(true);
+		},
+	},
+	{
 		nombre: "savePurchases",
 		ruta: "yields",
 		procedimiento: "savePurchases",
 		permiso: "guardarCompras",
-		llamar: (i) =>
+		llamar: async (i) =>
 			yieldsAs(i).savePurchases({
+				// Versión actual del día (concurrencia optimista, PR #42 I-1).
+				expectedVersion: (
+					await yieldsAs(IDENTIDADES[0]).purchaseDay({ date: DIA })
+				).version,
 				date: DIA,
 				rows: [{ supplier: "P", canales: 2, kg: 90 } as any],
 			}),
 		verificar: async (res, i) => {
-			expect(res).toEqual({ success: true, count: 1 });
+			expect(res).toMatchObject({ success: true, count: 1 });
 			const filas = await db
 				.select()
 				.from(channelPurchases)
@@ -234,7 +250,7 @@ const ACCIONES: Accion[] = [
 				],
 			}),
 		verificar: async (res, i) => {
-			expect(res).toEqual({ success: true, count: 1 });
+			expect(res).toMatchObject({ success: true, count: 1 });
 			const [f] = await db
 				.select()
 				.from(channelPurchases)
@@ -275,7 +291,7 @@ const ACCIONES: Accion[] = [
 				items: [{ productId: piezaId[i.etiqueta] ?? 0, pieces: 3, kg: 5 }],
 			}),
 		verificar: async (res, i) => {
-			expect(res).toEqual({ success: true, count: 1 });
+			expect(res).toMatchObject({ success: true, count: 1 });
 			// El conteo no basta: el inventario del propio usuario sí subió.
 			const [p] = await db
 				.select()
@@ -421,6 +437,7 @@ const ESPERADO: Record<Permiso, Rol[]> = {
 	registrarCanal: ["admin", "almacen"],
 	calibrarRendimiento: ["admin"],
 	hojasDespiece: ["admin"],
+	leerOperativo: ["admin", "almacen", "cajero"],
 };
 
 /** ¿Debe pasar? Rol vacío, undefined o null cuentan como cajero (como hoy). */

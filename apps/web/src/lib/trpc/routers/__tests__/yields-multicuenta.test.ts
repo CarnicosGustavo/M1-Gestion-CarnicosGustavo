@@ -110,6 +110,7 @@ describe("multi-cuenta: compras del día e inventario de canales", () => {
 
 	it("cajero guarda la compra del día → admin la ve y el inventario de canales se actualiza", async () => {
 		const res = await cajero.savePurchases({
+			expectedVersion: (await admin.purchaseDay({ date: DIA })).version,
 			date: DIA,
 			rows: [
 				{
@@ -121,7 +122,7 @@ describe("multi-cuenta: compras del día e inventario de canales", () => {
 				} as any,
 			],
 		});
-		expect(res).toEqual({ success: true, count: 1 });
+		expect(res).toMatchObject({ success: true, count: 1 });
 
 		const vistaAdmin = await admin.purchasesByDate({ date: DIA });
 		expect(vistaAdmin.map((r) => r.supplier)).toEqual(["Prov Cajero"]);
@@ -142,6 +143,7 @@ describe("multi-cuenta: compras del día e inventario de canales", () => {
 	it("otro cajero ve la compra y, al re-guardarla, reemplaza el día completo (sin duplicar)", async () => {
 		expect((await cajero2.purchasesByDate({ date: DIA })).length).toBe(1);
 		await cajero2.savePurchases({
+			expectedVersion: (await admin.purchaseDay({ date: DIA })).version,
 			date: DIA,
 			rows: [
 				{
@@ -162,6 +164,8 @@ describe("multi-cuenta: compras del día e inventario de canales", () => {
 
 	it("la compra de un día no toca otros días", async () => {
 		await almacen.savePurchases({
+			expectedVersion: (await admin.purchaseDay({ date: "2026-11-03" }))
+				.version,
 			date: "2026-11-03",
 			rows: [{ supplier: "Otro día", canales: 1, kg: 50, americano: 1 } as any],
 		});
@@ -187,7 +191,7 @@ describe("multi-cuenta: verificación CEDIS", () => {
 		const res = await almacen.saveCedis({
 			rows: [{ id, mode: "total", totalKg: 120, totalCanales: 4 }],
 		});
-		expect(res).toEqual({ success: true, count: 1 });
+		expect(res).toMatchObject({ success: true, count: 1 });
 		const [fila] = await db
 			.select()
 			.from(channelPurchases)
@@ -273,6 +277,7 @@ describe("multi-cuenta: calibración, hojas y Despiece", () => {
 	it("admin calibra con la compra que capturó el cajero", async () => {
 		const DIA = "2026-11-10";
 		await cajero.savePurchases({
+			expectedVersion: (await admin.purchaseDay({ date: DIA })).version,
 			date: DIA,
 			rows: [{ supplier: "Prov", canales: 2, kg: 100, americano: 2 } as any],
 		});
@@ -351,4 +356,209 @@ describe("multi-cuenta: calibración, hojas y Despiece", () => {
 			(await admin.purchasesByDate({ date: hoy })).map((r) => r.supplier),
 		).toContain("Prov Despiece");
 	});
+});
+
+const rolUser = createCallerFactory(yieldsRouter)({
+	user: makeUser("cuenta-user", "user"),
+});
+const rolInvitado = createCallerFactory(yieldsRouter)({
+	user: makeUser("cuenta-invitado", "invitado"),
+});
+
+describe("concurrencia optimista en savePurchases (CCB I-1)", () => {
+	const DIA = "2026-11-20";
+	const fila = (supplier: string, americano: number) =>
+		({
+			supplier,
+			canales: americano,
+			kg: americano * 50,
+			americano,
+		}) as any;
+
+	it("día vacío: dos cuentas cargan la misma versión; la primera guarda y la segunda recibe CONFLICT", async () => {
+		const a = await cajero.purchaseDay({ date: DIA });
+		const b = await cajero2.purchaseDay({ date: DIA });
+		expect(a.rows).toEqual([]);
+		expect(a.version).toBe(b.version);
+		expect(a.version.length).toBeGreaterThan(0);
+
+		const guardado = await cajero.savePurchases({
+			date: DIA,
+			expectedVersion: a.version,
+			rows: [fila("Prov A", 2)],
+		});
+		// El guardado devuelve la nueva versión, distinta de la del día vacío.
+		expect(guardado.version).not.toBe(a.version);
+		expect((await admin.purchaseDay({ date: DIA })).version).toBe(
+			guardado.version,
+		);
+
+		const err = await codigo(() =>
+			cajero2.savePurchases({
+				date: DIA,
+				expectedVersion: b.version,
+				rows: [fila("Prov B", 1)],
+			}),
+		);
+		expect(err).toBe("CONFLICT");
+		expect((await comprasDelDia(DIA)).map((r) => r.supplier)).toEqual([
+			"Prov A",
+		]);
+	});
+
+	it("usuario A y usuario B cargan el mismo día; A guarda; B con la versión vieja recibe CONFLICT y lo de A queda intacto; tras recargar, B guarda", async () => {
+		const a = await cajero.purchaseDay({ date: DIA });
+		const b = await almacen.purchaseDay({ date: DIA });
+		expect(a.version).toBe(b.version);
+
+		const guardadoA = await cajero.savePurchases({
+			date: DIA,
+			expectedVersion: a.version,
+			rows: [fila("Prov A", 2), fila("Prov A2", 3)],
+		});
+		const antes = await comprasDelDia(DIA);
+		const stockAntes = await stock("Canal Americano");
+
+		let mensaje = "";
+		try {
+			await almacen.savePurchases({
+				date: DIA,
+				expectedVersion: b.version,
+				rows: [],
+			});
+		} catch (e) {
+			mensaje = (e as any).message;
+			expect((e as any).code).toBe("CONFLICT");
+		}
+		expect(mensaje).toContain("Otro usuario modificó las compras de este día");
+		// Nada se borró ni cambió: ni los renglones ni el stock de canales.
+		expect(await comprasDelDia(DIA)).toEqual(antes);
+		expect(await stock("Canal Americano")).toEqual(stockAntes);
+
+		// B recarga: obtiene la versión nueva y ya puede guardar.
+		const recarga = await almacen.purchaseDay({ date: DIA });
+		expect(recarga.version).toBe(guardadoA.version);
+		expect(recarga.rows.map((r) => r.supplier)).toEqual(["Prov A", "Prov A2"]);
+		const guardadoB = await almacen.savePurchases({
+			date: DIA,
+			expectedVersion: recarga.version,
+			rows: [fila("Prov A", 2), fila("Prov A2", 3), fila("Prov B", 1)],
+		});
+		expect(guardadoB.count).toBe(3);
+		expect((await comprasDelDia(DIA)).map((r) => r.supplier)).toEqual([
+			"Prov A",
+			"Prov A2",
+			"Prov B",
+		]);
+		// Y la misma pantalla puede volver a guardar con la versión devuelta.
+		const otra = await almacen.savePurchases({
+			date: DIA,
+			expectedVersion: guardadoB.version,
+			rows: [fila("Prov A", 2)],
+		});
+		expect(otra.count).toBe(1);
+	});
+
+	it("un proveedor agregado desde CEDIS por otra cuenta invalida la versión cargada (sonda P1 de CCB)", async () => {
+		const D = "2026-11-21";
+		await cajero.savePurchases({
+			date: D,
+			expectedVersion: (await cajero.purchaseDay({ date: D })).version,
+			rows: [fila("Prov A", 2)],
+		});
+		const cargado = await cajero2.purchaseDay({ date: D });
+		await almacen.addCedisSupplier({ date: D, supplier: "B-desde-CEDIS" });
+		const err = await codigo(() =>
+			cajero2.savePurchases({
+				date: D,
+				expectedVersion: cargado.version,
+				rows: [fila("Prov A", 2)],
+			}),
+		);
+		expect(err).toBe("CONFLICT");
+		expect((await comprasDelDia(D)).map((r) => r.supplier)).toEqual([
+			"Prov A",
+			"B-desde-CEDIS",
+		]);
+	});
+
+	it("la verificación CEDIS de otra cuenta también cambia la versión", async () => {
+		const D = "2026-11-21";
+		const cargado = await cajero2.purchaseDay({ date: D });
+		const id = (await comprasDelDia(D))[0].id;
+		await almacen.saveCedis({
+			rows: [{ id, mode: "total", totalKg: 90, totalCanales: 2 }],
+		});
+		const err = await codigo(() =>
+			cajero2.savePurchases({
+				date: D,
+				expectedVersion: cargado.version,
+				rows: [fila("Prov A", 2)],
+			}),
+		);
+		expect(err).toBe("CONFLICT");
+		const [f] = await comprasDelDia(D);
+		expect(Number(f.verified_kg)).toBe(90);
+	});
+
+	it("guardar sin versión se rechaza (no se puede saltar el control)", async () => {
+		const err = await codigo(() =>
+			cajero.savePurchases({ date: "2026-11-22", rows: [] } as any),
+		);
+		expect(err).toBe("BAD_REQUEST");
+	});
+});
+
+describe("lecturas compartidas de yields.ts cerradas a roles no operativos (CCB I-3)", () => {
+	const D = "2026-11-21";
+	let hojaId = 0;
+	beforeAll(async () => {
+		const [h] = await db
+			.insert(yieldSheets)
+			.values({
+				sheet_date: D,
+				num_canales: 1,
+				kg_comprado: "50",
+				user_uid: "cuenta-admin",
+			} as any)
+			.returning({ id: yieldSheets.id });
+		hojaId = h.id;
+	});
+
+	const lecturas = (c: any): [string, () => Promise<unknown>][] => [
+		["list", () => c.list()],
+		["purchaseDates", () => c.purchaseDates()],
+		["purchasesByDate", () => c.purchasesByDate({ date: D })],
+		["purchaseDay", () => c.purchaseDay({ date: D })],
+		["cedisDay", () => c.cedisDay({ date: D })],
+		["supplierProducts", () => c.supplierProducts()],
+		["supplierPurchaseHistory", () => c.supplierPurchaseHistory({ date: D })],
+		["latestPurchase", () => c.latestPurchase()],
+		["cierre", () => c.cierre({ date: D })],
+		["byProvider", () => c.byProvider()],
+		["get", () => c.get({ id: hojaId })],
+	];
+
+	for (const [etiqueta, c] of [
+		["user", rolUser],
+		["invitado", rolInvitado],
+	] as const) {
+		it(`rol "${etiqueta}" recibe FORBIDDEN en las lecturas compartidas`, async () => {
+			for (const [nombre, fn] of lecturas(c)) {
+				expect([nombre, await codigo(fn)]).toEqual([nombre, "FORBIDDEN"]);
+			}
+		});
+	}
+
+	for (const [etiqueta, c] of [
+		["admin", admin],
+		["almacen", almacen],
+		["cajero", cajero],
+	] as const) {
+		it(`rol "${etiqueta}" sigue leyendo las lecturas compartidas`, async () => {
+			for (const [nombre, fn] of lecturas(c)) {
+				expect([nombre, await codigo(fn)]).toEqual([nombre, null]);
+			}
+		});
+	}
 });
