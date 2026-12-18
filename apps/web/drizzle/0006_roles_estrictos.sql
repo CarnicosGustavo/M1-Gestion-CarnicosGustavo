@@ -38,4 +38,14 @@ END $$;--> statement-breakpoint
 -- 3. Estructura.
 ALTER TABLE "user" ALTER COLUMN "role" DROP DEFAULT;--> statement-breakpoint
 ALTER TABLE "user" ALTER COLUMN "role" SET NOT NULL;--> statement-breakpoint
-ALTER TABLE "user" ADD CONSTRAINT "user_role_valido" CHECK ("user"."role" IN ('admin', 'cajero', 'almacen'));
+-- Idempotente (I-1): solo agrega el CHECK si no existe ya en "user"
+-- (segunda ejecución, o base creada con supabase/schema/app_tables.sql).
+DO $$
+BEGIN
+	IF NOT EXISTS (
+		SELECT 1 FROM pg_constraint
+		WHERE conname = 'user_role_valido' AND conrelid = '"user"'::regclass
+	) THEN
+		ALTER TABLE "user" ADD CONSTRAINT "user_role_valido" CHECK ("user"."role" IN ('admin', 'cajero', 'almacen'));
+	END IF;
+END $$;

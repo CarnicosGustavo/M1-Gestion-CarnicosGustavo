@@ -1,6 +1,7 @@
 "use server";
 
 import { esRolValido } from "@finopenpos/api/permissions";
+import { conRolDeAlta } from "@finopenpos/auth";
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { getAuthUser } from "@/lib/auth-guard";
@@ -28,9 +29,13 @@ export async function signup(formData: FormData) {
 		// Llamada del lado del servidor, sin headers de la petición: no cambia
 		// la sesión del administrador (autoSignIn está deshabilitado).
 		// El rol va en el mismo INSERT: la columna ya no tiene DEFAULT 'user'.
-		const res = await auth.api.signUpEmail({
-			body: { email, password, name, role },
-		});
+		// El rol no se acepta desde el cliente (input: false, B-1): lo fija el
+		// servidor con conRolDeAlta y el hook de alta lo escribe en el INSERT.
+		const res = await conRolDeAlta(role, () =>
+			auth.api.signUpEmail({
+				body: { email, password, name },
+			}),
+		);
 		createdId = res.user.id;
 	} catch (err) {
 		console.error("SignUp failed:", err);

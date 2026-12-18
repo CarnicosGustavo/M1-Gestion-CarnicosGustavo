@@ -153,7 +153,8 @@ describe("roles estrictos (I-1): sin fallback a cajero en el código", () => {
 		expect(acciones).toContain("esRolValido(roleInput)");
 		expect(acciones).toContain('redirect("/signup?error=invalid-role")');
 		expect(acciones).not.toContain('?? "cajero"');
-		expect(acciones).toContain("role }");
+		expect(acciones).toContain("conRolDeAlta(role");
+		expect(acciones).not.toContain("role },");
 		const form = src("app/signup/signup-form.tsx");
 		expect(form).toContain('defaultValue=""');
 		expect(form).toContain("required");

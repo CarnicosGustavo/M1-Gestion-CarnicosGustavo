@@ -1,4 +1,5 @@
 import { faker } from "@faker-js/faker";
+import { conRolDeAlta } from "@finopenpos/auth";
 import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { CLIENT_NAME, DEMO_EMAIL } from "@/lib/constants";
 import { auth } from "../auth";
@@ -92,18 +93,21 @@ async function seedAuthUser(options: {
 		}
 	}
 
-	const created = (
-		await auth.api.signUpEmail({
-			// Roles estrictos (I-1): el rol va en el alta (sin DEFAULT 'user').
-			body: {
-				name: DEMO_NAME,
-				email: DEMO_EMAIL,
-				password: seedPassword(),
-				role: "admin",
-			},
-			headers: options.headers,
-		})
-	).user.id;
+	const created =
+		// Roles estrictos (I-1): el rol va en el alta (sin DEFAULT 'user').
+		// B-1: el cliente no puede escribir el rol; lo fija el servidor.
+		(
+			await conRolDeAlta("admin", () =>
+				auth.api.signUpEmail({
+					body: {
+						name: DEMO_NAME,
+						email: DEMO_EMAIL,
+						password: seedPassword(),
+					},
+					headers: options.headers,
+				}),
+			)
+		).user.id;
 
 	await db
 		.update(user)
