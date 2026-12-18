@@ -1,21 +1,28 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { normalizarRol, PERMISOS, puede } from "@finopenpos/api/permissions";
+import {
+	esRolValido,
+	normalizarRol,
+	PERMISOS,
+	puede,
+	ROLES_VALIDOS,
+} from "@finopenpos/api/permissions";
 
 const src = (rel: string) =>
 	readFileSync(join(import.meta.dir, "../../", rel), "utf8");
 
 describe("puede(): la regla que usa la UI", () => {
 	const casos: [string | null | undefined, boolean[]][] = [
-		// guardarCompras, cedis, compraProveedor, registrarCanal, calibrarRendimiento, hojasDespiece
+		// guardarCompras, cedis, compraProveedor, registrarCanal, calibrarRendimiento, hojasDespiece, leerOperativo
+		// 7 columnas del PR #42; vacío/null/undefined en false (fail-closed del PR #43), según CCB.
 		["admin", [true, true, true, true, true, true, true]],
 		["almacen", [true, true, true, true, false, false, true]],
 		["cajero", [true, true, true, false, false, false, true]],
 		["user", [false, false, false, false, false, false, false]],
-		["", [true, true, true, false, false, false, true]],
-		[null, [true, true, true, false, false, false, true]],
-		[undefined, [true, true, true, false, false, false, true]],
+		["", [false, false, false, false, false, false, false]],
+		[null, [false, false, false, false, false, false, false]],
+		[undefined, [false, false, false, false, false, false, false]],
 	];
 	const orden = [
 		"guardarCompras",
@@ -37,17 +44,33 @@ describe("puede(): la regla que usa la UI", () => {
 		});
 	}
 
-	test("normalizarRol: vacío o ausente es cajero (igual que el servidor)", () => {
-		expect(normalizarRol(null)).toBe("cajero");
-		expect(normalizarRol("")).toBe("cajero");
+	test("normalizarRol: rol ausente o no válido es null (fail-closed)", () => {
+		expect(normalizarRol(null)).toBeNull();
+		expect(normalizarRol(undefined)).toBeNull();
+		expect(normalizarRol("")).toBeNull();
+		expect(normalizarRol("user")).toBeNull();
+		expect(normalizarRol("Admin")).toBeNull();
+		expect(normalizarRol(" admin")).toBeNull();
 		expect(normalizarRol("almacen")).toBe("almacen");
+	});
+
+	test("esRolValido: solo admin, almacen y cajero", () => {
+		expect([...ROLES_VALIDOS].sort()).toEqual(["admin", "almacen", "cajero"]);
+		for (const r of ["admin", "almacen", "cajero"]) {
+			expect(esRolValido(r)).toBe(true);
+		}
+		for (const r of [null, undefined, "", "user", "invitado", "Admin", 1]) {
+			expect(esRolValido(r)).toBe(false);
+		}
 	});
 });
 
 describe("UI: lo que el rol no puede usar no se ofrece (sin FORBIDDEN)", () => {
 	test("el layout de admin da el rol a las pantallas", () => {
 		const layout = src("app/admin/layout.tsx");
-		expect(layout).toContain("<RolProvider rol={user?.role ?? null}>");
+		expect(layout).toContain("<RolProvider rol={user.role}>");
+		expect(layout).toContain("if (!esRolValido(user.role))");
+		expect(layout).toContain("Acceso denegado");
 	});
 
 	test("los routers usan la misma fuente de permisos que la UI", () => {
