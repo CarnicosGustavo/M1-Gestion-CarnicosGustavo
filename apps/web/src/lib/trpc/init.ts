@@ -39,6 +39,8 @@ export const hojasProcedure = withRole(...rolesCon("hojasDespiece"));
 export const createTRPCContext = async (): Promise<TRPCContext> => {
 	const user = await getAuthUser();
 	return {
-		user: user ? { ...user, role: (user as any).role ?? "cajero" } : null,
+		// El rol llega tal cual de la BD (null si falta). protectedProcedure
+		// rechaza cualquier rol que no sea admin, almacen o cajero.
+		user: user ? { ...user, role: user.role ?? null } : null,
 	};
 };

@@ -26,7 +26,7 @@ const { channelPurchases, productTransformations, products, yieldSheets } =
 type Rol = "admin" | "almacen" | "cajero";
 type Permiso = keyof typeof PERMISOS;
 
-/** Identidades a probar. `rol` undefined/null/"" = usuario sin rol. */
+/** Identidades a probar. `rol` undefined/null/"" = rol ausente (se deniega). */
 const IDENTIDADES: { etiqueta: string; rol: string | null | undefined }[] = [
 	{ etiqueta: "admin", rol: "admin" },
 	{ etiqueta: "almacen", rol: "almacen" },
@@ -411,9 +411,10 @@ const ESPERADO: Record<Permiso, Rol[]> = {
 	hojasDespiece: ["admin"],
 };
 
-/** ¿Debe pasar? Rol vacío, undefined o null cuentan como cajero (como hoy). */
+/** ¿Debe pasar? Roles estrictos (I-1): solo admin, almacen y cajero. Vacío,
+ * undefined, null, 'user' y cualquier otro valor se deniegan (fail-closed). */
 const debePasar = (permiso: Permiso, rol: string | null | undefined) =>
-	ESPERADO[permiso].includes((rol || "cajero") as Rol);
+	typeof rol === "string" && ESPERADO[permiso].includes(rol as Rol);
 
 describe("permisos por rol (P30-4 relajado)", () => {
 	it("la tabla de PERMISOS es la acordada", () => {
